@@ -516,7 +516,8 @@ final class MulticlipTarget {
                 + " position=" + children.getItemAt(lane).position().get()
                 + " content=" + slot(lane, scene).hasContent().get());
         onLane.accept(FIRST_NOTE + lane);
-        editor.isPinned().set(false);
+        // Navigate a private track cursor without moving Bitwig's track selection.
+        editor.isPinned().set(true);
         clip.isPinned().set(false);
         fine.isPinned().set(false);
         editor.selectChannel(children.getItemAt(lane));
@@ -544,17 +545,16 @@ final class MulticlipTarget {
                 int nextAttempt = attempt + 1;
                 if (!sceneVisible()) { fail("Scene changed; select again"); return; }
                 if (!targetOpened) {
-                    // Give the editor selection one chance after the track settles.
-                    if (!editor.isPinned().get() && !clip.isPinned().get() && !fine.isPinned().get()
+                    // Select the private cursor's slot after its track settles. Do not
+                    // select/show the launcher slot in the UI: that steals track focus.
+                    if (editor.isPinned().get() && !clip.isPinned().get() && !fine.isPinned().get()
                             && editor.position().get() == children.getItemAt(lane).position().get()) {
                         editor.selectSlot(slot(lane, scene).sceneIndex().get());
-                        slot(lane, scene).select();
-                        slot(lane, scene).showInEditor();
                         targetOpened = true;
                     }
                 } else if (slot(lane, scene).hasContent().get()
                         && editor.position().get() == children.getItemAt(lane).position().get()) {
-                    // UI selection can be ignored by Bitwig. Navigate the actual cursors;
+                    // Slot selection can be ignored by Bitwig. Navigate the actual cursors;
                     // cursor navigation skips empty slots, so verify the reported scene
                     // after each move rather than counting selectNext calls as scenes.
                     int absoluteScene = slot(lane, scene).sceneIndex().get();
@@ -592,8 +592,8 @@ final class MulticlipTarget {
                 ready = true;
                 targeting = false;
                 if (sceneSettings != null) sceneSettings.selected(scene);
+                editor.isPinned().set(manualSelection);
                 if (manualSelection) {
-                    editor.isPinned().set(true);
                     clip.isPinned().set(true);
                     fine.isPinned().set(true);
                 }

@@ -212,14 +212,15 @@ public final class MulticlipTargetChecks {
         check(!target.ready() && target.midiNote() == 37, "follow retains lane and invalidates old edits");
         clip.node("isPinned").value = true; // Bitwig has not acknowledged the unpin request yet
         tick();
+        long slotRequests = calls.stream().filter(c -> c.equals("editor.selectSlot")).count();
         check(!calls.contains("group.createMainTrackBank.getItemAt1.clipLauncherSlotBank.getItemAt6.select"),
                 "slot selection waits for cursor unpin acknowledgement");
         clip.node("isPinned").value = false;
         tick(); // now unpin and track position are settled
-        check(calls.contains("group.createMainTrackBank.getItemAt1.clipLauncherSlotBank.getItemAt6.select"),
+        check(calls.stream().filter(c -> c.equals("editor.selectSlot")).count() == slotRequests + 1,
                 "latest playing scene beats older clip still playing on selected lane");
-        check(calls.contains("group.createMainTrackBank.getItemAt1.clipLauncherSlotBank.getItemAt6.showInEditor"),
-                "follow explicitly opens selected slot in editor");
+        check(calls.stream().noneMatch(c -> c.endsWith(".select") || c.endsWith(".showInEditor")),
+                "follow captures the slot without selecting or opening it in Bitwig's UI");
         setClip(clip, 12, 6, false);
         setClip(fine, 12, 6, false);
         drain();
@@ -333,12 +334,21 @@ public final class MulticlipTargetChecks {
         drain();
         check(target.ready() && (int) clip.node("clipLauncherSlot").node("sceneIndex").value == 4,
                 "subsequent scene and editor selection leave captured scene unchanged");
+        previousCalls = calls.size();
         target.selectNote(36);
         editor.node("position").value = 11;
         setClip(clip, 11, 4, true);
         setClip(fine, 11, 4, true);
         drain();
         check(target.ready(), "manual lane switch retains captured scene");
+        List<String> laneCalls = calls.subList(previousCalls, calls.size());
+        check(laneCalls.stream().noneMatch(c -> c.endsWith(".select") || c.endsWith(".showInEditor")
+                        || c.endsWith(".selectInEditor") || c.endsWith(".selectInMixer")),
+                "drum selection must not select or open a child track/slot in Bitwig's UI");
+        check(laneCalls.indexOf("editor.isPinned.set=true") >= 0
+                        && laneCalls.indexOf("editor.isPinned.set=true") < laneCalls.indexOf(
+                                "editor.selectChannel:group.createMainTrackBank.getItemAt0"),
+                "child cursor must be independent of UI selection before changing tracks");
         target.deactivate();
         check(Boolean.TRUE.equals(group.node("isPinned").value), "hard pin survives leaving drum mode");
         // Invalid configured track must never fall back to the current editor group.

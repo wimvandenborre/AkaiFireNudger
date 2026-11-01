@@ -2,7 +2,7 @@
 
 A Bitwig Studio drum-sequencer extension for the Akai Fire, based on Eric Ahrens' controller code, with additional work by R. Hawtin and this fork. This README describes the additions and changed controls in this version; [CHANGES.md](CHANGES.md) contains the development history.
 
-Current build: **`0.86-scene-selection-2`**. Requires **Bitwig controller API 25**. The original single-track workflow remains available, alongside optional child-track clips feeding a group drum rack.
+Current build: **`0.86-scene-selection-3`**. Requires **Bitwig controller API 25**. The original single-track workflow remains available, alongside optional child-track clips feeding a group drum rack.
 
 ## Differences from Eric's original
 
@@ -95,6 +95,8 @@ The group does **not** need a `PolySeq` name. This implementation uses the confi
 The first 16 child positions map to drum notes **36–51**, with newly inserted notes using MIDI channels **1–16**, respectively. Ensure the receiving instrument accepts those channels. The group master and effect tracks are excluded from the child bank. Audio tracks and nested groups cannot be edited as lanes but still occupy their main-child position, so use direct note tracks for predictable pad mapping.
 
 The group stays pinned for drum-pad/device controls while a separate cursor edits the selected child's clip. Each child can have its own loop length. At startup, selection prefers a selected populated child clip, then a playing clip, then a populated slot. **Sequencer → Child clip selection → Manual (Metronome)** is the default. The editing track and clips stay pinned: launching another scene or selecting clips in Bitwig does not change the Fire’s captured scene. Use **Follow editor selection** to restore selection following.
+
+Selecting a top-row instrument (kick, clap, etc.) changes the Fire's drum lane without selecting the child track or opening its clip in Bitwig's editor. Your existing Bitwig track selection and editor focus stay in place.
 
 Press a step in an empty child slot to create a four-beat clip and insert a note. Switching lanes cancels stale deferred edits. Copies capture note properties before changing cursors, including velocity, duration, chance, recurrence and repeats.
 
@@ -317,7 +319,7 @@ python3 scripts/install-extension.py "/path/to/Bitwig Studio/Extensions/FireNudg
 
 It validates the archive and replaces it atomically. **Save the project and fully quit/reopen Bitwig after installing.** Restarting only the controller can retain cached code. Avoid overwriting a loaded archive with a direct copy; this previously caused class-loading errors. `mvn install` no longer deploys into Bitwig's Extensions folder.
 
-In the Fire controller settings, **About → Loaded build** shows the running version. Clicking it prints the version to Bitwig's controller console; the console also prints it at initialization. The current expected build is `0.86-scene-selection-2`.
+In the Fire controller settings, **About → Loaded build** shows the running version. Clicking it prints the version to Bitwig's controller console; the console also prints it at initialization. The current expected build is `0.86-scene-selection-3`.
 
 `FireNudger.log` in the Bitwig Extensions folder records startup, group/child selection, note-to-pad mappings and nudge diagnostics. Automated checks cover Groove Shapes fixtures and session safety, Euclidean ownership, delayed observations, collisions, loop/page seams, channel isolation and copy snapshots. Hardware testing is still needed when changing controller behaviour. **Diagnostics → Test C1 → Trigger rack** plays a short C1 directly on the resolved rack track, independently of the Fire pad gestures. **Diagnostics → Test native repeat C1 → Native repeat** holds C1 in the native arpeggiator for one second, independently of hardware mapping; the diagnostic timer only releases that held note.
 

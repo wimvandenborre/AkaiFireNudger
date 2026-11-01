@@ -1,3 +1,8 @@
+## 0.86-scene-selection-3
+
+- Stop top-row drum selection in group-child mode from selecting the child's launcher slot and opening it in Bitwig's editor. Navigate an independent, pinned child-track cursor while retaining the captured scene and existing clip validation.
+- Add a regression check for lane changes without UI selection/opening calls and for pinning the child cursor before track navigation.
+
 ## 0.86-scene-selection-2
 
 - Fix Metronome capture scrolling Bitwig's launcher to the bottom: SceneBank scrolling triggers Follow Controller in the GUI even on a private bank. Page discovery through a child ClipLauncherSlotBank instead, which updates the shared search window without GUI follow.
