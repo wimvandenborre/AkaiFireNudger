@@ -2,7 +2,7 @@
 
 A Bitwig Studio drum-sequencer extension for the Akai Fire, based on Eric Ahrens' controller code, with additional work by R. Hawtin and this fork. This README describes the additions and changed controls in this version; [CHANGES.md](CHANGES.md) contains the development history.
 
-Current build: **`0.87-native-pad-input-1`**. Requires **Bitwig controller API 25**. The original single-track workflow remains available, alongside optional child-track clips feeding a group drum rack.
+Current build: **`0.87-groove-latency-3`**. Requires **Bitwig controller API 25**. The original single-track workflow remains available, alongside optional child-track clips feeding a group drum rack.
 
 ## Differences from Eric's original
 
@@ -34,9 +34,9 @@ Current build: **`0.87-native-pad-input-1`**. Requires **Bitwig controller API 2
 | BROWSER | Toggle note repeat; hold a top-row pad to repeat it. |
 | Short tap on a step | Add/delete a note. |
 | Hold an existing step for at least 250 ms | Preserve the note on release, even without an edit. |
-| STEP SEQ tap | Toggle Accent. |
-| Hold STEP SEQ + press Select | Switch between Groove and Amount. |
-| Hold STEP SEQ + turn Select | Adjust the displayed groove field. |
+| STEP tap | Toggle Accent. |
+| Hold STEP + press Select | Switch between Groove and Amount. |
+| Hold STEP + turn Select | Adjust the displayed groove field. |
 | NOTE | Toggle record quantization between Off and 1/16. |
 | DRUM | Toggle Bitwig Fill mode. |
 | Pattern/Metronome button | Follow the playing child scene for editing (group-child mode). |
@@ -170,22 +170,24 @@ Pad mute/solo, remote controls, note repeat, accent, Euclidean sequencing retain
 
 ## Groove Shapes and accent
 
-Hold **STEP SEQ** to open the groove page. It has just two controls:
+Hold **STEP** to open the groove page. It has just two controls:
 
 - **Groove:** turn Select to choose the preset.
 - **Amount:** press Select to switch to Amount, then turn it from 0–100%.
 
 Press Select to switch back. Changes automatically apply across all existing MIDI
 child clips in the **Fire's captured scene**. Empty slots are skipped. No Capture,
-Preview or Apply menu is required. A short STEP SEQ tap still toggles Accent; holding to view the groove does not.
+Preview or Apply menu is required. A short STEP tap still toggles Accent; holding to view the groove does not.
 Shift + Select retains its Euclidean function.
 
 The default preset is **Logic 16C (58%)**. Amount starts at **0%**. The first nonzero adjustment automatically captures each
 child's original timing and velocity. Subsequent changes derive from those same
-originals; **display Amount 0% restores both timing and velocity**. Releasing STEP SEQ keeps the applied timing and
-baseline. Choosing another drum lane retains the group groove session. Capturing
+originals; **display Amount 0% restores both timing and velocity**. Releasing STEP keeps the applied timing and
+baseline. Reopening the page retains the amount after a successful capture. Choosing another drum lane retains the group groove session. Capturing
 another scene with Metronome starts a new baseline at 0%, leaving the old scene's
 edited notes intact. Launching another scene alone does not change this scope.
+
+Each child has its own pinned groove cursor. Initial capture runs across children concurrently; later amount changes and Groove Lock checks reuse those targets. Every child still passes validation before any group edits start.
 
 Groove edits work during **playback**, through the same in-place movement as manual
 nudging. Recording clips remain protected. Background cursors target the child clips

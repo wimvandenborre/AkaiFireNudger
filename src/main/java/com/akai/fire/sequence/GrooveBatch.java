@@ -3,7 +3,7 @@ package com.akai.fire.sequence;
 import java.util.*;
 import java.util.function.*;
 
-/** Serializes shared-cursor access, captures all originals and preflights every child before writing. */
+/** Captures all originals and preflights every child before writing; shared cursors stay serialized. */
 final class GrooveBatch {
     interface Scheduler { void later(Runnable work,int millis); }
     private final Scheduler scheduler;
@@ -29,6 +29,8 @@ final class GrooveBatch {
     }
     private long lockRevision;
     private boolean recheckCapture, initialApply;
+    private boolean parallelCapture, startingCapture;
+    private int capturedCount;
 
     GrooveBatch(Scheduler scheduler,Supplier<String> context,Consumer<String> status) {
         this.scheduler=scheduler;this.context=context;this.status=status;
@@ -39,8 +41,34 @@ final class GrooveBatch {
     String context(){return capturedContext;}
     void start(List<GrooveSession.Port> ports,String key,GrooveSettings settings) {
         discard();initialApply=true;fullApplyPending=true;capturedContext=key;desired=settings;revision++;busy=true;
-        for(var port:ports)sessions.add(new GrooveSession(port,()->{if(wake!=null)wake.run();}));
-        capture(generation,0);
+        for(var port:ports)sessions.add(new GrooveSession(port,this::changed));
+        parallelCapture=!ports.isEmpty()&&ports.stream().allMatch(GrooveSession.Port::independentCapture);
+        if(parallelCapture) {
+            startingCapture=true;
+            status.accept("Reading child clips: 0/"+sessions.size());
+            for(var session:sessions)session.begin();
+            startingCapture=false;
+            checkCapture(generation);
+        } else capture(generation,0);
+    }
+    private void changed() {
+        if(parallelCapture){if(!startingCapture)checkCapture(generation);}
+        else if(wake!=null)wake.run();
+    }
+    private void checkCapture(long token) {
+        if(!valid(token))return;
+        int count=0;
+        for(var session:sessions) {
+            var state=session.state();
+            if(state==GrooveSession.State.STAGED)count++;
+            else if(state!=GrooveSession.State.CAPTURING){fail(session.message());return;}
+        }
+        if(count!=capturedCount) {
+            capturedCount=count;status.accept("Reading child clips: "+count+"/"+sessions.size());
+        }
+        if(count==sessions.size()) {
+            parallelCapture=false;finishCapture();
+        }
     }
     void update(GrooveSettings settings) {
         desired=settings;revision++;fullApplyPending=true;
@@ -95,11 +123,14 @@ final class GrooveBatch {
     }
     private void capture(long token,int index) {
         if(!valid(token))return;
-        if(index==sessions.size()){busy=false;if(recheckCapture){recheckCapture=false;reconcile();}else queue();return;}
+        if(index==sessions.size()){finishCapture();return;}
         status.accept("Reading child "+(index+1)+"/"+sessions.size());
         GrooveSession session=sessions.get(index);
         session.begin();
         await(token,session,()->capture(token,index+1),true);
+    }
+    private void finishCapture() {
+        busy=false;if(recheckCapture){recheckCapture=false;reconcile();}else queue();
     }
     private void await(long token,GrooveSession session,Runnable complete,boolean capturing) {
         Runnable check=()->{
@@ -155,12 +186,12 @@ final class GrooveBatch {
         await(token,session,()->{moved+=session.lastMoveCount();velocityEdits+=session.lastVelocityCount();write(token,edit,index+1);},false);
     }
     private void fail(String reason) {
-        failed=true;busy=false;wake=null;
+        failed=true;busy=false;wake=null;parallelCapture=false;startingCapture=false;
         for(var session:sessions)session.invalidate("group edit stopped");
         status.accept(reason+"; reopen groove");
     }
     void discard() {
-        generation++;revision++;wake=null;busy=false;failed=false;
+        generation++;revision++;wake=null;busy=false;failed=false;parallelCapture=false;startingCapture=false;capturedCount=0;
         for(var session:sessions)session.keepHostEdits();
         sessions.clear();pendingRepairs.clear();capturedContext="";recheckCapture=false;initialApply=false;fullApplyPending=false;priority=-1;
     }

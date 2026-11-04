@@ -47,7 +47,7 @@ reported. Pre-quantization is disabled because exact starts are unavailable.
 Writes require no recording, stable object equality, unchanged
 loop/pitch/grid/content, and safe collisions and boundaries. The 40% pad cap stays
 active. Notes crossing the loop tail are rejected if affected. Selected-note scope remains disabled. Drum-cell playback writes use the manual-nudge semantics. Linked child clips now
-use independent snapshots and a serial batch coordinator. No native undo
+use independent snapshots, concurrent independent capture and a serial write coordinator. No native undo
 transaction or atomic batch is claimed. Unexpected readback stops the batch;
 Reopening the two-control page after a conflict discards old snapshots and starts
 a new baseline at Amount 0%, retaining host edits. No per-clip identity or
@@ -80,17 +80,21 @@ them all, and serializes previews. Zero restores original timing; release retain
 snapshots. Knob events are coalesced. Group/scene/membership/grid changes cancel
 queued work and reset Amount. Lane selection alone retains the session.
 
-`GrooveClipWorker` owns a private CursorTrack, launcher cursor and FineNudge.
-It uses the existing `ClipSceneSeek`, verifying child track and scene observations,
-then `selectClip` to bind the fine view. It does not call slot select/showInEditor,
-selectSlot or launch. Each child has a uniquely named pinned GrooveHostPort; the
-worker is shared and navigation completes before each capture/read. The pitch
-census uses 32 time cells across 128 keys. All host objects are created at startup.
+As of `0.87-groove-latency-3`, each lane owns a uniquely identified
+`GrooveClipWorker` with a private CursorTrack, launcher cursor and FineNudge.
+Both clip cursors navigate independently with `ClipSceneSeek`, verifying child
+track and scene observations before pinning. Inspection and scope cursors also
+have direct-navigation fallbacks when `selectClip` is ignored. No slot
+select/showInEditor, selectSlot or launch is used. Each child's pinned
+GrooveHostPort retains its target across capture, preflight and idle checks.
+The pitch census uses 32 time cells across 128 keys. All host objects are created
+at startup. Concurrent initial capture overlaps independent host waits; explicit
+ports sharing cursors retain serialized capture.
 `FineNudge.mirrorMove` projects a visible child's background moves into its pad
 index while awaiting host confirmation. Other lanes use the same nearest-pad map
 when selected. Duration/property and 40% protections remain in the shared engine.
 
-This implements a serial child batch, not native transactional linked editing.
+Writes remain serialized after every child passes preflight. This is not native transactional linked editing.
 Real Bitwig verification remains required for independent cursor navigation,
 pinning and observer timing; tests use SDK proxies. No rollback over an unknown
 external edit, atomic multi-clip undo, or crash-persistent original snapshot is
@@ -110,7 +114,7 @@ new IDs capture their observed timing; deleted IDs leave the snapshot. Current
 non-timing properties are retained. Adopted addresses use separate channel metadata
 and fresh IDs, avoiding identity reuse when cells are refilled. Known Fire edits
 cancel queued work first; a single in-flight acknowledged move is recognized when
-reconciling. Periodic shared-worker reads cover other clip edits, without writing
+reconciling. Periodic pinned-lane reads cover other clip edits, without writing
 when nothing changed. Recording/context mismatches still prevent adoption/writes.
 
 The OLED now shows only groove name and amount. Diagnostics remain in the log and
@@ -177,3 +181,11 @@ move plans skip redundant write-pass visits. Pending repairs survive cancellatio
 and temporary blocking. Per-write target, transport and scalar checks remain;
 shared-worker navigation and acknowledgement timings are unchanged. The shorter
 150 ms debounce / 500 ms idle poll do not imply sample-accurate or instant editing.
+
+
+Build `0.87-groove-latency-3` replaces the shared-worker traversal described in
+the earlier build notes with one pinned worker per lane and concurrent independent
+capture. It retains all-child preflight and per-move acknowledgements. The added
+fine cursors trade more host subscriptions for eliminating repeated navigation.
+Virtual-clock regression checks show the initial capture waits overlap; actual
+Bitwig latency and observation load still require live verification.

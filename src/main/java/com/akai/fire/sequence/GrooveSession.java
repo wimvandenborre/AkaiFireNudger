@@ -17,6 +17,8 @@ final class GrooveSession {
         void move(GrooveSafety.Move move);
         void schedule(Runnable work, int millis);
         void release();
+        /** True only when capture owns its cursors and cannot retarget another port. */
+        default boolean independentCapture() { return false; }
         default void adopt(List<Note> notes) {}
     }
     private final Port port;

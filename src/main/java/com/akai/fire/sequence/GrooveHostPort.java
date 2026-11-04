@@ -16,6 +16,8 @@ final class GrooveHostPort implements GrooveSession.Port {
     private final Transport transport;
     private final BooleanSupplier sourceReady;
     private final DoubleSupplier grid;
+    private final ClipSceneSeek viewSeek=new ClipSceneSeek(), censusSeek=new ClipSceneSeek();
+    private int targetTrack, targetScene;
     private FineNudge nudge;
     private PinnableCursorClip census;
     private BooleanValue sameFine, sameCensus;
@@ -50,6 +52,8 @@ final class GrooveHostPort implements GrooveSession.Port {
         view=track.createLauncherCursorClip(id+"_INSPECT","Groove inspection",WIDTH,HEIGHT);
         view.setStepSize(FineNudge.STEP_BEATS);
         view.exists().markInterested();view.isPinned().markInterested();
+        source.getTrack().position().markInterested();source.clipLauncherSlot().sceneIndex().markInterested();
+        view.getTrack().position().markInterested();view.clipLauncherSlot().sceneIndex().markInterested();
         view.getLoopStart().markInterested();view.getLoopLength().markInterested();view.isLoopEnabled().markInterested();
         view.clipLauncherSlot().name().markInterested();view.clipLauncherSlot().isRecording().markInterested();
         view.getShuffle().markInterested();
@@ -67,6 +71,7 @@ final class GrooveHostPort implements GrooveSession.Port {
         this.nudge=nudge;
         census=track.createLauncherCursorClip(id+"_SCOPE","Groove drum scope",SCOPE_WIDTH,128);
         census.exists().markInterested();census.isPinned().markInterested();
+        census.getTrack().position().markInterested();census.clipLauncherSlot().sceneIndex().markInterested();
         census.addNoteStepObserver(note -> { if(note.y()!=capturedPitch)scopeDirty=true; });
         sameCensus=census.createEqualsValue(source);sameCensus.markInterested();
         sameFine=nudge.clip().createEqualsValue(source);sameFine.markInterested();
@@ -77,17 +82,24 @@ final class GrooveHostPort implements GrooveSession.Port {
         if(!sourceReady.getAsBoolean()||!source.exists().get()){failed.accept("Select a ready MIDI clip first");return;}
         if(nudge==null && transport.isPlaying().get()){failed.accept("Stop transport for stable inspection");return;}
         binding=new Object();capturing=true;
+        targetTrack=source.getTrack().position().get();targetScene=source.clipLauncherSlot().sceneIndex().get();
+        viewSeek.reset();censusSeek.reset();
         track.isPinned().set(true);track.selectChannel(sourceTrack);
-        view.isPinned().set(true);view.selectClip(source);
+        view.selectClip(source);
         int token=serial;
         awaitTarget(token,0,complete);
     }
     private void awaitTarget(int token,int attempt,Consumer<GrooveSession.Read> complete) {
         host.scheduleTask(()->{
             if(token!=serial)return;
+            if(!sourceMatches()){fail("Source clip changed during inspection");return;}
             if(!sameClip.get()||!view.exists().get()) {
-                if(attempt<20)awaitTarget(token,attempt+1,complete);else fail("Cannot pin selected clip identity");return;
+                boolean progressed=track.position().get()==targetTrack
+                        && viewSeek.advance(view,targetTrack,targetScene,text->{});
+                if(progressed||attempt<40)awaitTarget(token,progressed?0:attempt+1,complete);
+                else fail("Cannot pin selected clip identity");return;
             }
+            view.isPinned().set(true);
             loopStart=view.getLoopStart().get();loopLength=view.getLoopLength().get();
             if(!view.isLoopEnabled().get()||loopStart<0||loopLength<=0||loopLength>FineNudge.WINDOW*FineNudge.STEP_BEATS
                     ||!aligned(loopStart/FineNudge.STEP_BEATS)||!aligned(loopLength/FineNudge.STEP_BEATS)){
@@ -103,14 +115,30 @@ final class GrooveHostPort implements GrooveSession.Port {
                 }
                 double size=FineNudge.STEP_BEATS*Math.ceil(loopLength/FineNudge.STEP_BEATS/SCOPE_WIDTH);
                 if(!aligned(loopStart/size)){fail("Loop start is not aligned to groove scope");return;}
-                census.isPinned().set(true);census.selectClip(source);
-                census.setStepSize(size);census.scrollToStep((int)Math.round(loopStart/size));census.scrollToKey(0);
-                host.scheduleTask(()->captureDrum(token,complete,null,0),150);
+                census.selectClip(source);
+                awaitCensus(token,0,size,complete);
             }
         },100);
     }
+    private void awaitCensus(int token,int attempt,double size,Consumer<GrooveSession.Read> complete) {
+        host.scheduleTask(()->{
+            if(token!=serial)return;
+            if(!valid()){fail("Clip changed during scope inspection");return;}
+            if(!sameCensus.get()||!census.exists().get()) {
+                boolean progressed=censusSeek.advance(census,targetTrack,targetScene,text->{});
+                if(progressed||attempt<40)awaitCensus(token,progressed?0:attempt+1,size,complete);
+                else fail("Cannot pin drum scope identity");return;
+            }
+            census.isPinned().set(true);
+            census.setStepSize(size);census.scrollToStep((int)Math.round(loopStart/size));census.scrollToKey(0);
+            host.scheduleTask(()->captureDrum(token,complete,null,0),150);
+        },100);
+    }
+    private boolean sourceMatches(){return sourceReady.getAsBoolean()&&source.exists().get()
+            &&source.getTrack().position().get()==targetTrack
+            &&source.clipLauncherSlot().sceneIndex().get()==targetScene;}
     private static boolean aligned(double value){return Math.abs(value-Math.rint(value))<1e-8;}
-    private boolean valid(){return sameClip.get()&&view.exists().get()&&view.isPinned().get()
+    private boolean valid(){return sourceMatches()&&sameClip.get()&&view.exists().get()&&view.isPinned().get()
             &&view.getLoopStart().get()==loopStart&&view.getLoopLength().get()==loopLength
             &&!view.clipLauncherSlot().isRecording().get()&&(nudge!=null||!transport.isPlaying().get());}
     private void scan(int token,int page,int pitch,Consumer<GrooveSession.Read> complete){

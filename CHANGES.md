@@ -1,3 +1,16 @@
+## 0.87-groove-latency-3
+
+- Diagnose the live 16-child delay: first capture took about 20 seconds at roughly 1.2 seconds per child, with repeated shared-cursor navigation adding further delays to setting changes and idle Groove Lock scans.
+- Give each child lane a uniquely identified, pinned groove worker. Concurrent captures overlap independent host waits; subsequent preflight, note acknowledgement and idle reads reuse established targets instead of navigating through every child again.
+- Keep writes serialized and retain the complete all-child validation before any group writes. Ports sharing cursors retain serialized capture; independent capture handles failures, scene changes, cancellation, synchronous completion, note edits and knob changes during capture.
+- Add a deterministic 16-child timing check: with one-second capture delays, first write changes from 16,265 ms to 1,265 ms and produces identical notes. This is a simulation, not a live Bitwig latency guarantee. Cursor checks verify repeated full-group visits add no navigation or settling tasks.
+
+## 0.87-groove-cursor-2
+
+- Fix groove capture repeatedly failing with "Child note cursor did not settle", which reset Amount to 0% when the groove page reopened. Navigate the coarse and fine MIDI cursors independently to the requested child scene instead of relying on Bitwig accepting `selectClip`.
+- Add the same direct-navigation fallback to the private inspection and all-pitch scope cursors. Wait for confirmed clip identity before pinning or reading, retain source-change guards, and cancel stale captures without editing or selecting launcher clips in the UI.
+- Regression checks reproduce ignored clip selection and cover independent delayed observations, distant scenes, missing targets, readback reuse and cancelled captures. Failed/conflicting sessions still require a new baseline; successful sessions retain their amount when the page reopens.
+
 ## 0.87-native-pad-input-1
 
 - Route Select audition through the rack's native note input with explicit note-on/off messages. Select bypasses the arpeggiator while held, including when BROWSER is enabled, and releases its voices before restoring repeat. No timer or grid wait generates audition hits.

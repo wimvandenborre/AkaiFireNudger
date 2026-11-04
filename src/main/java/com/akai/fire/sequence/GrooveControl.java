@@ -11,9 +11,9 @@ final class GrooveControl {
     private final DrumSequenceMode parent;
     private final OledDisplay oled;
     private final GrooveBatch batch;
-    private final GrooveClipWorker worker;
+    private final GrooveClipWorker[] workers;
     private final GrooveHostPort[] ports;
-    private final BooleanValue workerIsVisible;
+    private final BooleanValue[] workerIsVisible;
     private final Consumer<String> log;
     private static final GrooveShapes.Shape[] PRESETS = {
             GrooveShapes.Shape.LOGIC_16A, GrooveShapes.Shape.LOGIC_16B, GrooveShapes.Shape.LOGIC_16C,
@@ -33,13 +33,16 @@ final class GrooveControl {
         this.host=host;this.parent=parent;this.log=log;oled=parent.getOled();
         batch=new GrooveBatch(host::scheduleTask,this::context,this::status);
         if(parent.getMulticlip()!=null) {
-            worker=new GrooveClipWorker(host,log);
-            workerIsVisible=worker.clip.createEqualsValue(clip);workerIsVisible.markInterested();
             ports=new GrooveHostPort[MulticlipTarget.LANES];
-            for(int i=0;i<ports.length;i++)ports[i]=new GrooveHostPort(host,worker.track,worker.clip,
-                    ()->true,parent::getGridResolution,worker.nudge,"FIRE_GROUP_GROOVE_"+i);
+            workers=new GrooveClipWorker[ports.length];workerIsVisible=new BooleanValue[ports.length];
+            for(int i=0;i<ports.length;i++) {
+                GrooveClipWorker worker=workers[i]=new GrooveClipWorker(host,log,"FIRE_GROOVE_WORKER_"+i);
+                workerIsVisible[i]=worker.clip.createEqualsValue(clip);workerIsVisible[i].markInterested();
+                ports[i]=new GrooveHostPort(host,worker.track,worker.clip,
+                        ()->true,parent::getGridResolution,worker.nudge,"FIRE_GROUP_GROOVE_"+i);
+            }
         } else {
-            worker=null;workerIsVisible=null;
+            workers=new GrooveClipWorker[0];workerIsVisible=new BooleanValue[0];
             ports=new GrooveHostPort[]{new GrooveHostPort(host,track,clip,parent::clipReady,parent::getGridResolution,parent.getFineNudge())};
         }
     }
@@ -108,7 +111,7 @@ final class GrooveControl {
     }
     void deactivate(){reset("All child clips - 0% = original timing");}
     private void reset(String text) {
-        request++;batch.discard();if(worker!=null)worker.cancel();velocityPreferences.deactivate();amount=0;message=text;show();
+        request++;batch.discard();for(var worker:workers)worker.cancel();velocityPreferences.deactivate();amount=0;message=text;show();
     }
     void turn(int delta) {
         invalidate();
@@ -133,13 +136,14 @@ final class GrooveControl {
         String key=context();
         if(key.isEmpty()){message="Select the drum group first";show();return;}
         List<GrooveSession.Port> selected=new ArrayList<>();
-        if(worker==null)selected.add(ports[0]);
+        if(workers.length==0)selected.add(ports[0]);
         else for(var child:parent.getMulticlip().grooveChildren())selected.add(childPort(child,key));
         if(selected.isEmpty()){message="No child MIDI clips in this scene";show();return;}
         batch.start(selected,key,settings());batch.prioritize(selectedChild());
     }
     private GrooveSession.Port childPort(MulticlipTarget.GrooveChild child,String key) {
         GrooveHostPort port=ports[child.lane()];
+        GrooveClipWorker worker=workers[child.lane()];
         return new GrooveSession.Port() {
             private void prepare(Runnable ready,Consumer<String> failure) {
                 if(!key.equals(context())){failure.accept("Captured scene changed");return;}
@@ -149,10 +153,11 @@ final class GrooveControl {
                 },failure);
             }
             public void capture(Consumer<GrooveSession.Read> done,Consumer<String> failed) {prepare(()->port.capture(done,failed),failed);}
+            public boolean independentCapture(){return true;}
             public void read(Consumer<GrooveSession.Read> done,Consumer<String> failed) {prepare(()->port.read(done,failed),failed);}
             public void move(GrooveSafety.Move move) {
                 if(!key.equals(context())||!worker.matches(child))throw new IllegalStateException("Child target changed");
-                if(move.from().start()!=move.to().start() && workerIsVisible.get() && parent.getFineNudge().pitch()==move.from().pitch()) {
+                if(move.from().start()!=move.to().start() && workerIsVisible[child.lane()].get() && parent.getFineNudge().pitch()==move.from().pitch()) {
                     double start=worker.clip.getLoopStart().get();
                     int from=(int)Math.round((move.from().start()-start)/FineNudge.STEP_BEATS);
                     int to=(int)Math.round((move.to().start()-start)/FineNudge.STEP_BEATS);

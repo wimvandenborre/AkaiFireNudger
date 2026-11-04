@@ -1,6 +1,6 @@
 # Groove Shapes validation
 
-`./scripts/check-sequencer.sh` builds offline with Java 17/API 25 and runs 18 suites.
+`./scripts/check-sequencer.sh` builds offline with Java 17/API 25 and runs 24 suites.
 
 - Supplied JSON: 33 numeric cases, eight presets, six motion sample tables, three
   rejections and four loop compatibility cases; 1,000 depth cycles check drift.
@@ -31,16 +31,16 @@ write, amount/zero restoration, coalescing, changes during capture, scene change
 external conflicts, playback/recording rejection and partial failure stopping later
 children. `GrooveWorkerChecks` verifies exact scene navigation on private cursors,
 pitch selection, readback reuse, cancelled navigation and no editor/launch actions.
-The fine-grid suite also covers mirrored background moves during partial frames.
+It also simulates ignored `selectClip` calls and independent delayed fine-cursor observations, then captures through the real inspection adapter with direct navigation of the view and all-pitch scope, including distant scenes and cancellation. The fine-grid suite also covers mirrored background moves during partial frames.
 
 ## Test in Bitwig
 
 1. Install with `python3 scripts/install-extension.py`, save and fully restart
-   Bitwig. Confirm Loaded build `0.84-logic-groove-4`.
+   Bitwig. Confirm Loaded build `0.87-groove-latency-3`.
 2. Use the existing rack group with separate child clips. Select the desired scene
    with Metronome. Test both stopped and during playback. Keep one drum pitch per child clip and at
    most one onset per pitch/channel/1/64-beat cell.
-3. Hold STEP SEQ, turn Select to choose Groove, press Select once and turn Amount
+3. Hold STEP, turn Select to choose Groove, press Select once and turn Amount
    up. Every nonempty child clip in the captured scene should receive that groove.
    The editor, Fire lane, group pin and launcher playback selection should stay put.
 4. Adjust Amount repeatedly, switch Groove, then return to 0%. Verify exact original
@@ -166,3 +166,21 @@ notes manually in Bitwig; verify the selected child's update starts promptly,
 other children keep their timing, and zero restores timing/velocity. Change Groove
 while lock work is pending, then capture another scene; verify no stale writes.
 No fixed wall-clock latency is asserted by the proxy tests.
+
+## Independent child capture and cursor reuse
+
+`GrooveLatencyChecks` uses a virtual clock with 16 one-second capture delays.
+It compares shared-cursor serialization with independent concurrent capture,
+requires identical final notes and zero restoration, and checks all-child
+recording guards, capture failures, cancellation, scene changes, synchronous
+completion, note edits and knob changes during capture. The first write is
+16,265 ms serialized versus 1,265 ms concurrent in this simulation.
+`GrooveWorkerChecks` creates 16 distinct workers and verifies three repeated
+group visits leave every target fixed, without new navigation or settling tasks.
+
+In Bitwig, compare GROOVE_REQUEST, Reading child clips and final GROOVE_GROUP
+timestamps for initial capture and later amount changes. Releasing STEP should
+retain the amount. Verify idle Groove Lock no longer logs repeated scene seeks.
+Each lane now owns a fine cursor; check controller responsiveness and host load
+with the actual 16-child project. Live latency is not implied by the simulated
+time or debounce/poll intervals.
