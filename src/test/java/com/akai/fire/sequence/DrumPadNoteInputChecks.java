@@ -4,7 +4,7 @@ import com.bitwig.extension.controller.api.*;
 import java.lang.reflect.Proxy;
 import java.util.*;
 
-/** Verify the actual rack API calls and note lifetimes, rather than just routing configuration. */
+/** Verify routed native input events, repeat settings and note lifetimes. */
 public final class DrumPadNoteInputChecks {
     static void check(boolean value, String reason) {
         if (!value) throw new AssertionError(reason);
@@ -23,8 +23,8 @@ public final class DrumPadNoteInputChecks {
                         case "setShouldConsumeEvents": check(Boolean.FALSE.equals(a[0]), "hardware controls retain pad events"); return null;
                         case "includeInAllInputs": return Proxy.newProxyInstance(SettableBooleanValue.class.getClassLoader(),
                                 new Class<?>[]{SettableBooleanValue.class}, (q, op, values) -> {
-                                    if (op.getName().equals("set")) check(Boolean.TRUE.equals(values[0]),
-                                            "native input retains the pre-multiclip All Inputs path");
+                                    if (op.getName().equals("set")) check(Boolean.FALSE.equals(values[0]),
+                                            "explicit rack input must not also reach a monitored child via All Inputs");
                                     return null;
                                 });
                         case "arpeggiator": return arp.proxy(Arpeggiator.class);
@@ -43,8 +43,8 @@ public final class DrumPadNoteInputChecks {
                                 "Rack routing must not read an unsubscribed master position, even for diagnostics");
                         case "addNoteSource": calls.add("rack:add"); return null;
                         case "removeNoteSource": calls.add("rack:remove"); return null;
-                        case "startNote": calls.add("on:" + a[0] + ":" + a[1]); return null;
-                        case "stopNote": calls.add("off:" + a[0]); return null;
+                        case "startNote", "stopNote": throw new AssertionError(
+                                "audition must enter the explicitly routed native note input");
                         default: throw new AssertionError(m.getName());
                     }
                 });
@@ -61,13 +61,13 @@ public final class DrumPadNoteInputChecks {
         check(routes.equals(List.of("Track 1:add")), "native source connects to the configured project track, independently of audition master");
         for (int pad = 0; pad < 16; pad++) {
             pads.pad(pad, true, 100, false); pads.pad(pad, false, 0, false);
-            check(calls.equals(List.of("on:" + (36 + pad) + ":100", "off:" + (36 + pad))),
-                    "top-row pad directly triggers its C1-through-Dsharp2 rack cell");
+            check(calls.equals(List.of("midi:144:" + (36 + pad) + ":100", "midi:128:" + (36 + pad) + ":0")),
+                    "top-row pad immediately injects its C1-through-Dsharp2 rack note");
             calls.clear();
         }
         pads.pad(0, true, 127, false); pads.pad(3, true, 100, false);
         pads.update(false, 36); pads.pad(0, false, 0, false); pads.pad(3, false, 0, false);
-        check(calls.equals(List.of("on:36:127", "on:39:100", "off:36", "off:39")),
+        check(calls.equals(List.of("midi:144:36:127", "midi:144:39:100", "midi:128:36:0", "midi:128:39:0")),
                 "releasing Select first stops every voice once, retaining accent and polyphony");
         calls.clear(); pads.pad(0, true, 100, false); pads.pad(0, false, 0, false);
         check(calls.isEmpty(), "normal pad selection never sends notes or note-offs");
@@ -80,6 +80,7 @@ public final class DrumPadNoteInputChecks {
                 "native velocity translation preserves note-off zero and applies Accent to real hits");
         calls.clear(); pads.pad(1, true, 127, true); pads.pad(1, false, 0, true);
         check(calls.isEmpty(), "hardware matcher callbacks never double-trigger the native repeat input");
+        check(arp.node("octaves").value.equals(1), "one native octave repeats the original pitches; zero is not a playable range");
         check(Boolean.FALSE.equals(arp.node("usePressureToVelocity").value), "repeat uses note velocity, not missing aftertouch");
         check(Boolean.FALSE.equals(arp.node("isFreeRunning").value), "native timing is synchronized to the transport");
         check(Boolean.FALSE.equals(arp.node("shuffle").value) && arp.node("humanize").value.equals(0.0), "straight timing has no shuffle or humanize");
@@ -89,11 +90,39 @@ public final class DrumPadNoteInputChecks {
         check(arp.node("rate").value.equals(1.0 / 6), "triplet rate is sent directly to the native engine in beats");
         repeat.velocity(100);
         check(velocities[0][50] == 100, "normal/accent changes update native input velocity");
+        pads.audition(true);
+        check(Boolean.FALSE.equals(arp.node("isEnabled").value),
+                "Select bypasses the native arpeggiator even while BROWSER remains enabled");
+        check(Arrays.stream(mapping[0]).allMatch(n -> n == -1),
+                "Select blocks physical repeat forwarding so its immediate note cannot double-trigger");
+        calls.clear(); pads.pad(2, true, 127, false);
+        check(calls.equals(List.of("midi:144:38:127")),
+                "Select injects its note immediately without a controller timer or grid boundary");
+        pads.audition(true); pads.update(true, 36);
+        check(calls.equals(List.of("midi:144:38:127")),
+                "refreshing the unchanged pad context does not interrupt a held audition");
+        pads.audition(false);
+        check(calls.equals(List.of("midi:144:38:127", "midi:128:38:0")),
+                "releasing Select first stops its original voice before native repeat resumes");
+        check(Boolean.TRUE.equals(arp.node("isEnabled").value) && mapping[0][0x36] == 36,
+                "releasing Select restores BROWSER's native clock and pad mapping");
+        pads.pad(2, false, 0, false);
+        check(calls.size() == 2, "a later pad release cannot leave or duplicate an audition note-off");
+        pads.audition(true); repeat.deactivate(); repeat.activate();
+        check(Boolean.FALSE.equals(arp.node("isEnabled").value)
+                        && Arrays.stream(mapping[0]).allMatch(n -> n == -1),
+                "toggling BROWSER while Select is held keeps audition unquantized");
+        pads.audition(false);
         repeat.deactivate();
         check(Arrays.stream(mapping[0]).allMatch(n -> n == -1), "BROWSER off blocks physical note forwarding again");
         check(Boolean.FALSE.equals(arp.node("isEnabled").value), "BROWSER off disables native repeat");
-        calls.clear(); pads.pad(0, true, 100, false); pads.update(true, 40); pads.pad(0, false, 0, false);
-        check(calls.equals(List.of("on:36:100", "off:36")), "bank changes stop the original pitch rather than a recomputed one");
+        calls.clear(); pads.pad(0, true, 100, false);
+        for (int staleBank : new int[]{-1, 0, 40, 64}) pads.update(true, staleBank);
+        check(calls.equals(List.of("midi:144:36:100")),
+                "group audition remains on C1 and holds its voice while pad-bank observations settle");
+        pads.pad(0, false, 0, false); pads.pad(15, true, 100, false); pads.pad(15, false, 0, false);
+        check(calls.equals(List.of("midi:144:36:100", "midi:128:36:0", "midi:144:51:100", "midi:128:51:0")),
+                "every group lane retains C1..Dsharp2 regardless of the device bank scroll position");
         repeat.activate(); pads.suspend();
         check(Arrays.stream(mapping[0]).allMatch(n -> n == -1), "suspension blocks native input before detaching the rack");
         check(routes.get(routes.size() - 1).equals("Track 1:remove"), "suspension removes the native source from the configured project track");
@@ -101,9 +130,9 @@ public final class DrumPadNoteInputChecks {
         repeat.deactivate(); pads.rackReady(); pads.update(true, 36); calls.clear();
         Runnable release = pads.testC1(100);
         check(release != null, "diagnostics can test rack without pad matching"); release.run();
-        check(calls.equals(List.of("on:36:100", "off:36")), "Test C1 uses the same direct rack endpoint");
+        check(calls.equals(List.of("midi:144:36:100", "midi:128:36:0")), "Test C1 uses the same native rack input");
         calls.clear(); release = pads.testC1(100); pads.pad(0, true, 127, false); release.run();
-        check(calls.equals(List.of("on:36:100", "off:36", "on:36:127")), "a stale diagnostic timer cannot stop a new physical pad hold");
+        check(calls.equals(List.of("midi:144:36:100", "midi:128:36:0", "midi:144:36:127")), "a stale diagnostic timer cannot stop a new physical pad hold");
         pads.deactivate(); calls.clear(); pads.rackReady(); pads.pad(0, true, 100, false);
         check(calls.isEmpty(), "late callbacks after deactivation cannot play notes");
         pads.activate(); pads.rackReady(); repeat.rate(0.25); repeat.velocity(100); calls.clear();
@@ -127,7 +156,7 @@ public final class DrumPadNoteInputChecks {
         plain.run();
         check(calls.size() == 3, "stale plain-note release cannot stop the newer repeat comparison");
         octaveOne.run();
-        check(arp.node("octaves").value.equals(0) && Boolean.TRUE.equals(arp.node("isEnabled").value)
+        check(arp.node("octaves").value.equals(1) && Boolean.TRUE.equals(arp.node("isEnabled").value)
                         && mapping[0][0x36] == 36,
                 "comparison restores the active repeat configuration and physical input");
         pads.deactivate();
@@ -146,6 +175,14 @@ public final class DrumPadNoteInputChecks {
         check(calls.equals(List.of("rack:remove", "rack:add")), "BROWSER activation refreshes the native route after initialization");
         configured[0] = null; repeat.attach();
         check(repeat.testC1(100) == null, "an unavailable rack cannot start a native diagnostic");
+        repeat.deactivate(); configured[0] = rack;
+        DrumPadNoteInput single = new DrumPadNoteInput(input, rack, false, repeat, text -> {});
+        single.activate(); single.audition(true); single.update(true, 40); calls.clear();
+        single.pad(0, true, 100, false); single.update(true, 64); single.pad(0, false, 0, false);
+        single.pad(1, true, 127, false); single.pad(1, false, 0, false);
+        check(calls.equals(List.of("midi:144:40:100", "midi:128:40:0", "midi:144:65:127", "midi:128:65:0")),
+                "selected-track mode follows its device bank and releases the old pitch before changing banks");
+        single.deactivate();
         System.out.println("Rack audition checks passed: exact note-on/off calls, native mapping/configuration, accent, polyphony, releases, bank changes and diagnostics.");
     }
     private static Track repeatTarget(String label, List<String> routes,

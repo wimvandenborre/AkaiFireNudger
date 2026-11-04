@@ -2,7 +2,7 @@
 
 A Bitwig Studio drum-sequencer extension for the Akai Fire, based on Eric Ahrens' controller code, with additional work by R. Hawtin and this fork. This README describes the additions and changed controls in this version; [CHANGES.md](CHANGES.md) contains the development history.
 
-Current build: **`0.86-scene-selection-3`**. Requires **Bitwig controller API 25**. The original single-track workflow remains available, alongside optional child-track clips feeding a group drum rack.
+Current build: **`0.87-native-pad-input-1`**. Requires **Bitwig controller API 25**. The original single-track workflow remains available, alongside optional child-track clips feeding a group drum rack.
 
 ## Differences from Eric's original
 
@@ -47,7 +47,9 @@ Current build: **`0.86-scene-selection-3`**. Requires **Bitwig controller API 25
 | Shift + double clip length using Last Step | Duplicate the clip content as its length doubles. |
 | Shift + knob-mode button | Toggle the current encoder mode's alternate bank, where available. |
 
-Audition triggers the rack's C1–D♯2 notes directly. In group-child mode it targets the group's master track, independently of the child clip selected for editing. BROWSER repeat uses Bitwig's native arpeggiator and transport clock. It targets the same resolved rack as Select audition, using the group chosen by **Hard pin group track**, independently of the child clip being edited. Fire's native MIDI input must be enabled and routed in Bitwig. It retains the straight/triplet rate selector and fixed Normal/Accent velocity, with 50% gate and no shuffle, humanize or pressure-derived velocity. Release a pad or toggle BROWSER off to stop. Select audition keeps its direct rack trigger. The controller-timer repeat from build 0.85-rack-repeat-5 has been removed.
+Select + pad auditions immediately through the explicitly routed native note input. While Select is held, the arpeggiator is disabled even when BROWSER is on. In group-child mode, audition and repeat target the group's master track and use C1–D♯2, independently of the selected child clip and device pad-bank scroll position.
+
+BROWSER repeat uses Bitwig's native arpeggiator and transport clock, with one octave (the original held pitches), straight/triplet rates, fixed Normal/Accent velocity and 50% gate. Shuffle, humanize and pressure-derived velocity are disabled. Release a pad or toggle BROWSER off to stop. Fire's native MIDI input must be enabled in Bitwig; the extension routes it to the rack chosen by **Hard pin group track** and excludes it from All Inputs to avoid a second path through a selected child. Repeat hits never use controller timers.
 
 The first pad row selects drums; the last two rows provide a 32-step sequencer page. Under **Functionalities → Second Row**, choose `Mute-Row` or `ClipLaunch-Row`, then restart the extension/host to apply the layout.
 

@@ -1,3 +1,10 @@
+## 0.87-native-pad-input-1
+
+- Route Select audition through the rack's native note input with explicit note-on/off messages. Select bypasses the arpeggiator while held, including when BROWSER is enabled, and releases its voices before restoring repeat. No timer or grid wait generates audition hits.
+- Keep group-child audition and repeat pitches fixed at C1–D♯2 instead of taking them from the scrolling device pad bank. Exclude the explicitly routed note source from All Inputs to avoid duplicate delivery through child tracks.
+- Set the native arpeggiator to one octave, matching Bitwig's default range for the original pitches. Retain transport synchronization, straight/triplet rates and native note gates; repeat hits never use controller timers.
+- Write diagnostics under the current user's Bitwig Extensions folder instead of a hardcoded user home. Extend regression checks for native audition events, Select/BROWSER overlap, held-note cleanup and the playable octave range. Live Fire/Bitwig sound and timing still require verification.
+
 ## 0.86-scene-selection-3
 
 - Stop top-row drum selection in group-child mode from selecting the child's launcher slot and opening it in Bitwig's editor. Navigate an independent, pinned child-track cursor while retaining the captured scene and existing clip validation.

@@ -5,7 +5,7 @@ import com.bitwig.extension.controller.api.Track;
 import java.util.Arrays;
 import java.util.function.Consumer;
 
-/** Explicit rack notes: clip cursors, input monitoring and hardware translation are unrelated. */
+/** Immediate audition and native repeat share an explicitly routed rack note input. */
 final class DrumPadNoteInput {
     private final Track rack;
     private final boolean group;
@@ -18,6 +18,7 @@ final class DrumPadNoteInput {
     private boolean active;
     private boolean ready;
     private boolean enabled;
+    private boolean audition;
     private int offset = 36;
 
     DrumPadNoteInput(NoteInput input, Track rack, boolean group, NoteRepeatInput repeatInput, Consumer<String> diagnostic) {
@@ -29,12 +30,11 @@ final class DrumPadNoteInput {
         Integer[] blocked = new Integer[128];
         Arrays.fill(blocked, -1);
         // Keep physical input silent until BROWSER enables the native mapping.
-        // Select audition alone stays on the confirmed direct rack API.
+        // Select audition injects one unquantized note through this same native source.
         input.setKeyTranslationTable(blocked);
         input.setShouldConsumeEvents(false);
-        // Preserve the pre-multiclip NoteInput behavior, including its normal
-        // All Inputs path, alongside the explicit rack connection.
-        input.includeInAllInputs().set(true);
+        // The explicit rack route must not also play the selected child via All Inputs.
+        input.includeInAllInputs().set(false);
     }
 
     NoteRepeatInput repeatInput() { return repeatInput; }
@@ -66,10 +66,19 @@ final class DrumPadNoteInput {
     }
 
     void update(boolean enabled, int offset) {
+        // Child lanes encode C1..D#2 even while the device pad-bank proxy settles.
+        if (group) offset = MulticlipTarget.FIRST_NOTE;
         if (!enabled || offset != this.offset) stopAll();
         this.enabled = enabled;
         this.offset = offset;
         repeatInput.context(active && enabled && ready, offset);
+    }
+
+    void audition(boolean enabled) {
+        if (audition == enabled) return;
+        stopAll();
+        audition = enabled;
+        repeatInput.audition(enabled);
     }
 
     void pad(int index, boolean pressed, int velocity, boolean repeat) {
@@ -104,12 +113,12 @@ final class DrumPadNoteInput {
 
     private void fire(int index, int velocity) {
         release(index);
-        rack.startNote(sounding[index], velocity);
+        repeatInput.startNote(sounding[index], velocity);
         noteOn[index] = true;
     }
 
     private void release(int index) {
-        if (noteOn[index]) rack.stopNote(sounding[index], 0);
+        if (noteOn[index]) repeatInput.stopNote(sounding[index]);
         noteOn[index] = false;
     }
 

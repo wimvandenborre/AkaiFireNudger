@@ -18,6 +18,7 @@ final class NoteRepeatInput {
     private boolean lastMapped;
     private int lastOffset = -1;
     private boolean active;
+    private boolean audition;
     private boolean context;
     private boolean routed;
     private int offset = 36;
@@ -41,7 +42,8 @@ final class NoteRepeatInput {
 
     private void configure() {
         arp.mode().set("all");
-        arp.octaves().set(0);
+        // One octave means the held pitches only; zero can produce no repeats.
+        arp.octaves().set(1);
         arp.isFreeRunning().set(false);
         arp.usePressureToVelocity().set(false);
         arp.shuffle().set(false);
@@ -67,7 +69,7 @@ final class NoteRepeatInput {
         if (routed) attach();
         active = true;
         configure();
-        arp.isEnabled().set(true);
+        arp.isEnabled().set(!audition);
         mapping();
     }
 
@@ -114,6 +116,19 @@ final class NoteRepeatInput {
         mapping();
     }
 
+    /** Select always bypasses repeat quantization, even with BROWSER enabled. */
+    void audition(boolean enabled) {
+        if (audition == enabled) return;
+        release();
+        audition = enabled;
+        arp.isEnabled().set(active && !audition);
+        mapping();
+    }
+
+    void startNote(int pitch, int velocity) { input.sendRawMidiEvent(0x90, pitch, velocity); }
+
+    void stopNote(int pitch) { input.sendRawMidiEvent(0x80, pitch, 0); }
+
     void release() { arp.releaseNotes(); }
 
     void observeNotes(int lane, PlayingNote[] notes) {
@@ -124,7 +139,7 @@ final class NoteRepeatInput {
     private void mapping() {
         Integer[] table = new Integer[128];
         Arrays.fill(table, -1);
-        boolean mapped = active && context && routed && !testing;
+        boolean mapped = active && !audition && context && routed && !testing;
         if (mapped != lastMapped || offset != lastOffset) {
             diagnostic.accept("NATIVE_REPEAT_MAP enabled=" + mapped + " offset=" + offset + " routed=" + routed);
             lastMapped = mapped;
@@ -141,7 +156,7 @@ final class NoteRepeatInput {
 
     /** Isolate native sound/routing from physical-pad handling during diagnosis. */
     Runnable testC1(int velocity) {
-        return testC1(velocity, true, 0);
+        return testC1(velocity, true, 1);
     }
 
     Runnable testC1(int velocity, boolean repeat, int octaves) {
@@ -166,7 +181,7 @@ final class NoteRepeatInput {
         testPitch = -1;
         testing = false;
         configure();
-        arp.isEnabled().set(active);
+        arp.isEnabled().set(active && !audition);
         mapping();
     }
 }

@@ -156,7 +156,7 @@ public class PadHandler {
             return;
         }
 
-        boolean repeat = noteRepeatHandler.getNoteRepeatActive().get();
+        boolean repeat = noteRepeatHandler.getNoteRepeatActive().get() && !parent.isSelectHeld();
         if (notePlayingEnabled()) {
             padInput.pad(pad.index, true, parent.getAccentHandler().getCurrenVel(), repeat);
         }
@@ -375,6 +375,7 @@ public class PadHandler {
     }
 
     void applyScale() {
+        padInput.audition(parent.isSelectHeld());
         padInput.update(parent.isActive() && notePlayingEnabled(), drumScrollOffset);
     }
 

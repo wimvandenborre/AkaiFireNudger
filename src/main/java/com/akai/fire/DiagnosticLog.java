@@ -12,7 +12,7 @@ import java.time.format.DateTimeFormatter;
 public final class DiagnosticLog {
 
     private static final Path LOG_PATH = Path.of(
-            "/Users/wimvandenborre/Documents/Bitwig Studio/Extensions/FireNudger.log");
+            System.getProperty("user.home"), "Documents", "Bitwig Studio", "Extensions", "FireNudger.log");
     private static final DateTimeFormatter TIMESTAMP = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss.SSS");
 
     private final ControllerHost host;
