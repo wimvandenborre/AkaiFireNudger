@@ -45,7 +45,7 @@ final class GrooveBatch {
         parallelCapture=!ports.isEmpty()&&ports.stream().allMatch(GrooveSession.Port::independentCapture);
         if(parallelCapture) {
             startingCapture=true;
-            status.accept("Reading child clips: 0/"+sessions.size());
+            status.accept("Reading clips: 0/"+sessions.size());
             for(var session:sessions)session.begin();
             startingCapture=false;
             checkCapture(generation);
@@ -64,7 +64,7 @@ final class GrooveBatch {
             else if(state!=GrooveSession.State.CAPTURING){fail(session.message());return;}
         }
         if(count!=capturedCount) {
-            capturedCount=count;status.accept("Reading child clips: "+count+"/"+sessions.size());
+            capturedCount=count;status.accept("Reading clips: "+count+"/"+sessions.size());
         }
         if(count==sessions.size()) {
             parallelCapture=false;finishCapture();
@@ -106,11 +106,11 @@ final class GrooveBatch {
             session.prepare(desired,blocked->{
                 if(!valid(token))return;
                 if(!blocked.isEmpty()) {
-                    busy=false;status.accept("Groove lock: Child "+(index+1)+": "+blocked);return;
+                    busy=false;status.accept("Groove lock: Clip "+(index+1)+": "+blocked);return;
                 }
                 if(fullApplyPending){reconcile(token,order,offset+1);return;}
                 if(!session.preparedMoves()){pendingRepairs.remove(index);reconcile(token,order,offset+1);return;}
-                status.accept("Updating child "+(index+1)+"/"+sessions.size());
+                status.accept("Updating clip "+(index+1)+"/"+sessions.size());
                 session.markBatchPending();session.preview();
                 await(token,session,()->{pendingRepairs.remove(index);reconcile(token,order,offset+1);},false);
             });
@@ -118,13 +118,13 @@ final class GrooveBatch {
     }
     private boolean valid(long token) {
         if(token!=generation)return false;
-        if(!capturedContext.equals(context.get())){fail("Scene/children changed; reopen groove");return false;}
+        if(!capturedContext.equals(context.get())){fail("Clip selection changed; reopen groove");return false;}
         return !failed;
     }
     private void capture(long token,int index) {
         if(!valid(token))return;
         if(index==sessions.size()){finishCapture();return;}
-        status.accept("Reading child "+(index+1)+"/"+sessions.size());
+        status.accept("Reading clip "+(index+1)+"/"+sessions.size());
         GrooveSession session=sessions.get(index);
         session.begin();
         await(token,session,()->capture(token,index+1),true);
@@ -162,8 +162,8 @@ final class GrooveBatch {
         sessions.get(child).prepare(settings,error->{
             if(!valid(token))return;
             if(!error.isEmpty()) {
-                if(sessions.get(child).state()==GrooveSession.State.CONFLICT)fail("Child "+(child+1)+": "+error);
-                else {busy=false;status.accept("Child "+(child+1)+": "+error);}
+                if(sessions.get(child).state()==GrooveSession.State.CONFLICT)fail("Clip "+(child+1)+": "+error);
+                else {busy=false;status.accept("Clip "+(child+1)+": "+error);}
                 return;
             }
             preflight(token,edit,settings,index+1);
@@ -179,7 +179,7 @@ final class GrooveBatch {
         int child=workOrder.get(index);
         GrooveSession session=sessions.get(child);
         if(!session.preparedMoves()){write(token,edit,index+1);return;}
-        status.accept("Updating child "+(child+1)+"/"+sessions.size());
+        status.accept("Updating clip "+(child+1)+"/"+sessions.size());
         // Disable the previous PREVIEW state until the new queued write completes.
         session.markBatchPending();
         session.preview();

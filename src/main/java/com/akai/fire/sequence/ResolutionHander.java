@@ -50,6 +50,7 @@ public class ResolutionHander {
 		final int newValue = index + inc;
 		if (newValue >= 0 && newValue < GRID_RATES.length) {
 			parent.getPositionHandler().setGridResolution(GRID_RATES[newValue]);
+			parent.timingGridChanged();
 			parent.getOled().valueInfo("Grid", GRID_RATES_STR[newValue]);
 		}
 	}

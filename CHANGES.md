@@ -1,4 +1,36 @@
+## 0.88-bitwig-6.2-6
+
+- Select the two modulation pages by name, `firelock1` on Mixer and `firelock2` on User 1. Bank Left and Right select slots 1–4 and 5–8.
+- Move visible-page rotation to Alt + Bank Left/Right. Preserve held-step fine nudges and remove the Alt-loop nudge gesture.
+
+## 0.88-bitwig-6.2-5
+
+- Give Mixer and User 1 independent four-knob per-step modulation pages. They target the pad device’s `firelocks` and `firelocks2` pages. Keep live Track Remotes on alternate banks and Pitch on User 2.
+- Preserve both banks when copying or rotating notes, alongside pad FX sends.
+
+## 0.88-bitwig-6.2-4
+
+- Remap the Fire lights to Channel for pad mixing, Mixer for P-Locks and remote alternates, User 1 for the second Track Remotes page, and User 2 for note operators.
+- Try native per-note drum pad FX 1/2 sends when steps are held. Display Bitwig's readback and keep saved send amounts through note copies and rotation.
+
+## 0.88-bitwig-6.2-3
+
+- Add a Track Remotes bank beside P-Locks on the fourth knob mode. It follows the selected track-remote page and shows the mapped parameter names and values.
+
+## 0.88-bitwig-6.2-2
+
+- Add per-step Tune and three assignable Event Modulation locks to the Fire's fourth knob mode. Retain the two remote banks as alternates.
+- Preserve the three configured lock amounts when copying or rotating notes. Use semitone feedback for the existing Channel Pitch control.
+
+## 0.88-bitwig-6.2-1
+
+- Use Bitwig Studio 6.2 and Controller API 26 to edit native note offsets on one Drum Machine track and launcher clip.
+- Keep held-step and Alt-loop Bank-arrow nudging, 1/64-beat increments, fixed pad positions and the 40% step limit. Carry offsets through copies and page rotation.
+- Apply Groove Shapes and optional velocity shaping to the selected rack clip, with a shared cursor for all pitches. Keep the existing groove and audition controls.
+
 ## 0.87-groove-latency-3
+
+- Select audition forwards the original top-row MIDI events through the routed Bitwig note input. Pad callbacks track held pitches for cleanup when Select, the pad bank, or the route changes. Test C1 continues to use the direct rack trigger.
 
 - Diagnose the live 16-child delay: first capture took about 20 seconds at roughly 1.2 seconds per child, with repeated shared-cursor navigation adding further delays to setting changes and idle Groove Lock scans.
 - Give each child lane a uniquely identified, pinned groove worker. Concurrent captures overlap independent host waits; subsequent preflight, note acknowledgement and idle reads reuse established targets instead of navigating through every child again.

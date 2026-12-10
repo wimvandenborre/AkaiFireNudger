@@ -8,6 +8,7 @@ public final class NoteSnapshotChecks {
     public static void main(String[] args) {
         Map<String, Object> source = new HashMap<>();
         source.put("x", 4); source.put("channel", 9);
+        source.put("offset", -.125);
         source.put("velocity", 0.7); source.put("duration", 0.125);
         source.put("chance", 0.33); source.put("isChanceEnabled", true);
         source.put("occurrence", NoteOccurrence.ALWAYS);
@@ -30,6 +31,7 @@ public final class NoteSnapshotChecks {
                 });
         captured.applyTo(destination);
         check(captured.x() == 4 && captured.channel() == 9, "coordinates captured");
+        check(captured.offset() == -.125, "native offset is captured for insertion at the destination");
         check(writes.get("setVelocity").equals(0.7), "live cursor cannot change copy velocity");
         check(writes.get("setChance").equals(0.33), "chance retained");
         check(writes.get("setIsChanceEnabled").equals(true), "chance enabled retained");

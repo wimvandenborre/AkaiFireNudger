@@ -1,12 +1,15 @@
 package com.akai.fire.sequence;
 
 import com.bitwig.extension.controller.api.NoteStep;
+import com.bitwig.extension.controller.api.Parameter;
+import java.util.Map;
 import com.bitwig.extension.controller.api.NoteOccurrence;
 
 /** Captured before changing a clip cursor, whose NoteStep proxies are live. */
 record NoteSnapshot(
         int x,
         int channel,
+        double offset,
         double velocity,
         double duration,
         double releaseVelocity,
@@ -28,22 +31,23 @@ record NoteSnapshot(
         double repeatVelocityEnd,
         double repeatVelocityCurve,
         boolean isRepeatEnabled,
-        boolean isMuted) {
-    static NoteSnapshot capture(NoteStep note) {
-        return capture(note, note.x());
+        boolean isMuted,
+        Map<Integer, Double> parameterLocks) {
+    static NoteSnapshot capture(NoteStep note, Parameter... targets) {
+        return capture(note, note.x(), note.offset(), StepParameterLocks.capture(note, targets));
     }
 
-    static NoteSnapshot properties(NoteStep note) { return capture(note, 0); }
+    static NoteSnapshot properties(NoteStep note) { return capture(note, 0, 0, Map.of()); }
 
-    private static NoteSnapshot capture(NoteStep note, int x) {
-        return new NoteSnapshot(x, note.channel(), note.velocity(), note.duration(), note.releaseVelocity(), note.velocitySpread(), note.pan(), note.timbre(), note.pressure(), note.gain(), note.transpose(), note.chance(), note.isChanceEnabled(), note.occurrence(), note.isOccurrenceEnabled(), note.recurrenceLength(), note.recurrenceMask(), note.isRecurrenceEnabled(), note.repeatCount(), note.repeatCurve(), note.repeatVelocityEnd(), note.repeatVelocityCurve(), note.isRepeatEnabled(), note.isMuted());
+    private static NoteSnapshot capture(NoteStep note, int x, double offset, Map<Integer, Double> parameterLocks) {
+        return new NoteSnapshot(x, note.channel(), offset, note.velocity(), note.duration(), note.releaseVelocity(), note.velocitySpread(), note.pan(), note.timbre(), note.pressure(), note.gain(), note.transpose(), note.chance(), note.isChanceEnabled(), note.occurrence(), note.isOccurrenceEnabled(), note.recurrenceLength(), note.recurrenceMask(), note.isRecurrenceEnabled(), note.repeatCount(), note.repeatCurve(), note.repeatVelocityEnd(), note.repeatVelocityCurve(), note.isRepeatEnabled(), note.isMuted(), parameterLocks);
     }
 
     NoteSnapshot withVelocity(double value) {
-        return new NoteSnapshot(x, channel, value, duration, releaseVelocity, velocitySpread, pan,
+        return new NoteSnapshot(x, channel, offset, value, duration, releaseVelocity, velocitySpread, pan,
                 timbre, pressure, gain, transpose, chance, isChanceEnabled, occurrence, isOccurrenceEnabled,
                 recurrenceLength, recurrenceMask, isRecurrenceEnabled, repeatCount, repeatCurve,
-                repeatVelocityEnd, repeatVelocityCurve, isRepeatEnabled, isMuted);
+                repeatVelocityEnd, repeatVelocityCurve, isRepeatEnabled, isMuted, parameterLocks);
     }
 
     void applyTo(NoteStep note) {

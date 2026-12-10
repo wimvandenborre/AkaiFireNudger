@@ -1,7 +1,9 @@
 package com.akai.fire.sequence;
 
+import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 import com.akai.fire.AkaiFireDrumSeqExtension;
@@ -11,9 +13,11 @@ import com.akai.fire.control.TouchEncoder;
 import com.akai.fire.display.OledDisplay;
 import com.akai.fire.lights.BiColorLightState;
 import com.akai.fire.utils.PatternButtons;
+import com.bitwig.extension.controller.api.ControllerHost;
 import com.bitwig.extension.controller.api.CursorRemoteControlsPage;
 import com.bitwig.extension.controller.api.NoteOccurrence;
 import com.bitwig.extension.controller.api.NoteStep;
+import com.bitwig.extension.controller.api.Parameter;
 import com.bitwig.extensions.framework.Layer;
 
 public class SequencEncoderHandler extends Layer {
@@ -24,18 +28,17 @@ public class SequencEncoderHandler extends Layer {
 
 	private final DrumSequenceMode parent;
 
-	private EncoderMode encoderMode = EncoderMode.CHANNEL;
-	private final Layer channelLayer;
-	private final Layer mixerLayer;
-	private final Layer mixerShiftLayer;
-	private final Layer user1Layer;
-	private final Layer user2Layer;
-	private final Layer user2ShiftLayer;
-
+	private EncoderMode encoderMode = EncoderMode.PAD_MIX;
 	private Layer currentLayer;
 	private final OledDisplay oled;
 	private final Map<EncoderMode, Layer> modeMapping = new HashMap<>();
+	private final Map<StepParameterLocks.Bank, Integer> lockOffsets = new EnumMap<>(StepParameterLocks.Bank.class);
 	private final TouchEncoder[] encoders;
+	private final CursorRemoteControlsPage trackRemotes;
+	private final CursorRemoteControlsPage secondTrackRemotes;
+	private final ControllerHost host;
+	private long sendWrite;
+	private int touchedTrackRemote = -1;
 
 	private final PadHandler padHandler;
 
@@ -65,20 +68,23 @@ public class SequencEncoderHandler extends Layer {
 		this.parent = drumMode;
         this.oled = driver.getOled();
 		this.padHandler = padHandler;
-		channelLayer = new Layer(driver.getLayers(), "ENC_CHANNEL_LAYER");
-		mixerLayer = new Layer(driver.getLayers(), "ENC_MIXER_LAYER");
-		mixerShiftLayer = new Layer(driver.getLayers(), "ENC_SHIFT_MIXER_LAYER");
-		user1Layer = new Layer(driver.getLayers(), "ENC_USER1_LAYER");
-		user2Layer = new Layer(driver.getLayers(), "ENC_USER2_LAYER");
-		user2ShiftLayer = new Layer(driver.getLayers(), "ENC_USER2SHIFT_LAYER");
+		host = driver.getHost();
 		encoders = driver.getEncoders();
-		assign(EncoderMode.CHANNEL, channelLayer, encoders);
-		assign(EncoderMode.MIXER, mixerLayer, encoders);
-		assign(EncoderMode.MIXER_SHIFT, mixerShiftLayer, encoders);
-		assignUser1Params(EncoderMode.USER_1, user1Layer, encoders);
-		assignUser2Params(EncoderMode.USER_2, user2Layer, encoders);
-		assignUser2ShiftParams(EncoderMode.USER_2_SHIFT, user2ShiftLayer, encoders);
-		currentLayer = channelLayer;
+		trackRemotes = parent.getEditTrack().createCursorRemoteControlsPage(encoders.length);
+		secondTrackRemotes = parent.getEditTrack().createCursorRemoteControlsPage("Fire Track Remotes 2", encoders.length, "");
+		secondTrackRemotes.pageCount().markInterested();
+		secondTrackRemotes.selectedPageIndex().markInterested();
+		assign(EncoderMode.NOTE, new Layer(driver.getLayers(), "ENC_NOTE"), encoders);
+		assign(EncoderMode.NOTE_EXTENDED, new Layer(driver.getLayers(), "ENC_NOTE_EXTENDED"), encoders);
+		assign(EncoderMode.NOTE_REPEAT, new Layer(driver.getLayers(), "ENC_NOTE_REPEAT"), encoders);
+		assignPadMix(new Layer(driver.getLayers(), "ENC_PAD_MIX"), encoders);
+		assignPadRemotes(EncoderMode.PAD_REMOTES, new Layer(driver.getLayers(), "ENC_PAD_REMOTES"), encoders);
+		assignPadRemotesShift(EncoderMode.PAD_REMOTES_SHIFT, new Layer(driver.getLayers(), "ENC_PAD_REMOTES_SHIFT"), encoders);
+		assignParameterLocks(driver, EncoderMode.P_LOCKS, StepParameterLocks.Bank.MIXER);
+		assignParameterLocks(driver, EncoderMode.P_LOCKS_SECOND, StepParameterLocks.Bank.USER_1);
+		assignTrackRemotes(driver, EncoderMode.TRACK_REMOTES, trackRemotes);
+		assignTrackRemotes(driver, EncoderMode.TRACK_REMOTES_SECOND, secondTrackRemotes);
+		currentLayer = modeMapping.get(encoderMode);
 		final BiColorButton modeButon = driver.getButton(NoteAssign.KNOB_MODE);
 		modeButon.bindPressed(this, this::handleModeAdvance, this::modeToLight);
 
@@ -95,15 +101,15 @@ public class SequencEncoderHandler extends Layer {
 		}
 	}
 
-	private void assignUser1Params(final EncoderMode mode, final Layer layer, final TouchEncoder[] encoders) {
-		modeMapping.put(mode, layer);
+	private void assignPadMix(final Layer layer, final TouchEncoder[] encoders) {
+		modeMapping.put(EncoderMode.PAD_MIX, layer);
 		for (int i = 0; i < encoders.length; i++) {
 			bindPadEncoder(i, layer, encoders[i], user1ParamNames[i]);
 		}
 		padHandler.bindPadParameters(layer);
 	}
 
-	private void assignUser2Params(final EncoderMode mode, final Layer layer, final TouchEncoder[] encoders) {
+	private void assignPadRemotes(final EncoderMode mode, final Layer layer, final TouchEncoder[] encoders) {
 		modeMapping.put(mode, layer);
 		for (int i = 0; i < encoders.length; i++) {
 			int index = i;
@@ -114,7 +120,7 @@ public class SequencEncoderHandler extends Layer {
 		padHandler.bindPadMacros(layer);
 	}
 
-	private void assignUser2ShiftParams(final EncoderMode mode, final Layer layer, final TouchEncoder[] encoders) {
+	private void assignPadRemotesShift(final EncoderMode mode, final Layer layer, final TouchEncoder[] encoders) {
 		modeMapping.put(mode, layer);
 		for (int i = 0; i < encoders.length; i++) {
 			int index = i;
@@ -125,37 +131,122 @@ public class SequencEncoderHandler extends Layer {
 		padHandler.bindPadMacrosShift(layer);
 	}
 
-	public EncoderMode nextMode() {
-		if (encoderMode == EncoderMode.CHANNEL) {
-			return EncoderMode.MIXER;
-		} else if (encoderMode == EncoderMode.MIXER || encoderMode == EncoderMode.MIXER_SHIFT) {
-			return EncoderMode.USER_1;
-		} else if (encoderMode == EncoderMode.USER_1) {
-			return EncoderMode.USER_2;
+	private void assignTrackRemotes(AkaiFireDrumSeqExtension driver, EncoderMode mode, CursorRemoteControlsPage page) {
+		Layer layer = new Layer(driver.getLayers(), "ENC_" + mode.name());
+		modeMapping.put(mode, layer);
+		for (int i = 0; i < encoders.length; i++) {
+			final int slot = i;
+			Parameter parameter = page.getParameter(slot);
+			parameter.exists().markInterested();
+			parameter.name().markInterested();
+			parameter.displayedValue().addValueObserver(value -> {
+				if (encoderMode == mode && touchedTrackRemote == slot && trackRemoteReady(mode)) {
+					showTrackRemote(slot, parameter);
+				}
+			});
+			encoders[i].bindEncoder(layer, inc -> {
+				if (!prepareTrackRemote(mode)) return;
+				if (parameter.exists().get()) parameter.inc(inc / 100.0);
+				showTrackRemote(slot, parameter);
+			});
+			encoders[i].bindTouched(layer, touched -> {
+				if (touched) {
+					touchedTrackRemote = slot;
+					if (prepareTrackRemote(mode)) showTrackRemote(slot, parameter);
+				} else if (touchedTrackRemote == slot) {
+					touchedTrackRemote = -1;
+					oled.clearScreenDelayed();
+				}
+			});
 		}
-		return EncoderMode.CHANNEL;
+	}
+
+	private boolean trackRemoteReady(EncoderMode mode) {
+		return mode != EncoderMode.TRACK_REMOTES_SECOND || (secondTrackRemotes.pageCount().get() >= 2
+				&& secondTrackRemotes.selectedPageIndex().get() == 1);
+	}
+
+	private boolean prepareTrackRemote(EncoderMode mode) {
+		if (trackRemoteReady(mode)) return true;
+		if (secondTrackRemotes.pageCount().get() >= 2) {
+			secondTrackRemotes.selectedPageIndex().set(1);
+			oled.paramInfo("Track Remotes 2", "Opening page 2");
+		} else {
+			oled.paramInfo("Track Remotes 2", "Add page 2 in Bitwig");
+		}
+		return false;
+	}
+
+	private void showTrackRemote(int slot, Parameter parameter) {
+		if (parameter.exists().get()) {
+			oled.paramInfo(parameter.name().get(), parameter.displayedValue().get(), "Track Remote " + (slot + 1));
+		} else {
+			oled.paramInfo("Track Remote " + (slot + 1), "Map this slot in Bitwig");
+		}
+	}
+
+	private void assignParameterLocks(AkaiFireDrumSeqExtension driver, EncoderMode mode, StepParameterLocks.Bank bank) {
+		Layer layer = new Layer(driver.getLayers(), "ENC_" + mode.name());
+		modeMapping.put(mode, layer);
+		for (int i = 0; i < encoders.length; i++) {
+			final int knob = i;
+			encoders[i].bindEncoder(layer, inc -> editLock(bank, knob, inc));
+			encoders[i].bindTouched(layer, touched -> {
+				if (touched) showLock(bank, knob, parent.getHeldNotes());
+				else oled.clearScreenDelayed();
+			});
+		}
+	}
+
+	void browseLockSlots(int direction) {
+		StepParameterLocks.Bank bank = encoderMode.lockBank();
+		if (bank == null) return;
+		lockOffsets.put(bank, direction < 0 ? 0 : StepParameterLocks.KNOBS_PER_BANK);
+		showMode();
+		oled.clearScreenDelayed();
+	}
+
+	private int lockSlot(StepParameterLocks.Bank bank, int knob) {
+		return lockOffsets.getOrDefault(bank, 0) + knob;
+	}
+
+	private void editLock(StepParameterLocks.Bank bank, int knob, int inc) {
+		List<NoteStep> notes = parent.getHeldNotes();
+		Parameter target = StepParameterLocks.target(padHandler.lockControls(bank), lockSlot(bank, knob));
+		if (notes.isEmpty() || target == null) {
+			showLock(bank, knob, notes);
+			return;
+		}
+		boolean reset = parent.getDeleteHeld().get();
+		parent.registerModifiedSteps(notes);
+		double firstValue = StepParameterLocks.adjust(notes.get(0), target, inc, reset);
+		for (NoteStep note : notes.subList(1, notes.size())) {
+			StepParameterLocks.adjust(note, target, inc, reset);
+		}
+		showLockValue(target, notes, firstValue);
+	}
+
+	private void showLock(StepParameterLocks.Bank bank, int knob, List<NoteStep> notes) {
+		int slot = lockSlot(bank, knob);
+		Parameter target = StepParameterLocks.target(padHandler.lockControls(bank), slot);
+		if (target == null) {
+			oled.paramInfo(bank.pageName, "Map slot " + (slot + 1));
+		} else if (notes.isEmpty()) {
+			oled.paramInfo(target.name().get(), "Hold a step");
+		} else {
+			showLockValue(target, notes, notes.get(0).modulation(target));
+		}
+	}
+
+	private void showLockValue(Parameter target, List<NoteStep> notes, double value) {
+		String formatted = String.format(Locale.ROOT, "%+.0f%%", value * 100);
+		oled.paramInfo(target.name().get(), formatted, parent.getDetails(notes));
 	}
 
 	public void toggleShiftForCurrentMode() {
-		switch (encoderMode) {
-			case MIXER:
-				switchMode(EncoderMode.MIXER_SHIFT);
-				break;
-			case MIXER_SHIFT:
-				switchMode(EncoderMode.MIXER);
-				break;
-			case USER_2:
-				switchMode(EncoderMode.USER_2_SHIFT);
-				break;
-			case USER_2_SHIFT:
-				switchMode(EncoderMode.USER_2);
-				break;
-			default:
-				// For modes that don't have a shift variant, do nothing or add custom behavior
-				break;
-		}
+		EncoderMode alternate = encoderMode.nextAlternate();
+		if (alternate != encoderMode) switchMode(alternate);
 	}
-
 
 	private void bindEncoder(final Layer layer, final TouchEncoder encoder, final NoteStepAccess access) {
 		encoder.bindEncoder(layer, inc -> handleMod(inc, access));
@@ -164,8 +255,60 @@ public class SequencEncoderHandler extends Layer {
 
 	private void bindPadEncoder(final int index, final Layer layer, final TouchEncoder encoder,
 			final String parameterName) {
-		encoder.bindEncoder(layer, inc -> handleParam(index, inc));
-		encoder.bindTouched(layer, touched -> handleTouchParam(index, touched, parameterName));
+		encoder.bindEncoder(layer, inc -> {
+			if (index >= 2 && parent.hasHeldSteps()) editSendLock(index - 2, inc);
+			else handleParam(index, inc);
+		});
+		encoder.bindTouched(layer, touched -> {
+			if (touched && index >= 2 && parent.hasHeldSteps()) {
+				showSendLock(index - 2, padHandler.sendTarget(index - 2), parent.getHeldNotes());
+			} else {
+				handleTouchParam(index, touched, parameterName);
+			}
+		});
+	}
+
+	private void editSendLock(int slot, int increment) {
+		padHandler.deactivateView();
+		List<NoteStep> notes = parent.getHeldNotes();
+		Parameter send = padHandler.sendTarget(slot);
+		if (send == null || notes.isEmpty()) {
+			showSendLock(slot, send, notes);
+			return;
+		}
+		parent.registerModifiedSteps(notes);
+		boolean reset = parent.getDeleteHeld().get();
+		NoteStep first = notes.get(0);
+		int step = first.x();
+		int channel = first.channel();
+		double expected = StepParameterLocks.adjust(first, send, increment, reset);
+		for (NoteStep note : notes.subList(1, notes.size())) {
+			StepParameterLocks.adjust(note, send, increment, reset);
+		}
+		long ticket = ++sendWrite;
+		host.scheduleTask(() -> {
+			if (ticket != sendWrite || encoderMode != EncoderMode.PAD_MIX || send != padHandler.sendTarget(slot)
+					|| !parent.hasHeldSteps()) return;
+			List<NoteStep> held = parent.getHeldNotes();
+			if (held.isEmpty() || held.get(0).x() != step || held.get(0).channel() != channel) return;
+			if (Math.abs(held.get(0).modulation(send) - expected) > .005) {
+				oled.paramInfo("FX " + (slot + 1) + " Lock", "No send readback");
+			} else {
+				showSendLock(slot, send, held);
+			}
+		}, 150);
+	}
+
+	private void showSendLock(int slot, Parameter send, List<NoteStep> notes) {
+		String label = "FX " + (slot + 1) + " Lock";
+		if (send == null) {
+			oled.paramInfo(label, "Add an FX return");
+		} else if (notes.isEmpty()) {
+			oled.paramInfo(label, "Hold a note");
+		} else {
+			String amount = String.format(Locale.ROOT, "%+.0f%%", notes.get(0).modulation(send) * 100);
+			oled.paramInfo(label, amount, parent.getDetails(notes));
+		}
 	}
 
 	private void handleTouchParam(final int index, final Boolean touched, final String parameterName) {
@@ -186,23 +329,44 @@ public class SequencEncoderHandler extends Layer {
 			oled.clearScreenDelayed();
 			return;
 		}
-		if (parent.isSelectHeld()) { // display encoder details on select + mode
-			String infoToDisplay;
-			// For USER_2 modes, get the dynamic info from the remote controls page.
-			if (encoderMode == EncoderMode.USER_2 || encoderMode == EncoderMode.USER_2_SHIFT) {
-				CursorRemoteControlsPage remotePage = parent.getActiveRemoteControlsPage();
-				infoToDisplay = encoderMode.getDynamicInfo(remotePage);
-			} else {
-				infoToDisplay = encoderMode.getInfo();
-			}
-			oled.detailInfo("Encoder Mode", infoToDisplay);
+		if (parent.isSelectHeld()) {
+			showMode();
+		} else if (parent.isShiftHeld()) {
+			toggleShiftForCurrentMode();
 		} else {
-			switchMode(nextMode());
+			switchMode(encoderMode.nextPrimary());
+		}
+	}
+
+	private void showMode() {
+		StepParameterLocks.Bank bank = encoderMode.lockBank();
+		if (bank != null) {
+			CursorRemoteControlsPage page = padHandler.lockControls(bank);
+			StringBuilder labels = new StringBuilder();
+			int first = lockSlot(bank, 0);
+			for (int slot = first; slot < first + StepParameterLocks.KNOBS_PER_BANK; slot++) {
+				Parameter target = StepParameterLocks.target(page, slot);
+				if (slot > first) labels.append("\n");
+				labels.append(slot + 1).append(": ")
+						.append(target == null ? "Lock " + (slot + 1) : target.name().get());
+			}
+			oled.detailInfo(bank.pageName + " " + (first + 1) + "-" + (first + StepParameterLocks.KNOBS_PER_BANK), labels.toString());
+		} else if (encoderMode == EncoderMode.TRACK_REMOTES) {
+			oled.detailInfo("Track Remotes", encoderMode.getDynamicInfo(trackRemotes));
+		} else if (encoderMode == EncoderMode.TRACK_REMOTES_SECOND) {
+			if (prepareTrackRemote(encoderMode)) oled.detailInfo("Track Remotes 2", encoderMode.getDynamicInfo(secondTrackRemotes));
+		} else if (encoderMode == EncoderMode.PAD_REMOTES || encoderMode == EncoderMode.PAD_REMOTES_SHIFT) {
+			CursorRemoteControlsPage page = parent.getActiveRemoteControlsPage();
+			oled.detailInfo("Encoder Mode", encoderMode.getDynamicInfo(page));
+		} else {
+			oled.detailInfo("Encoder Mode", encoderMode.getInfo());
 		}
 	}
 
 
 	private void switchMode(final EncoderMode newMode) {
+		sendWrite++;
+		touchedTrackRemote = -1;
 		padHandler.deactivateView();
 		encoderMode = newMode;
 		currentLayer.deactivate();
@@ -210,15 +374,7 @@ public class SequencEncoderHandler extends Layer {
 		currentLayer.activate();
 		applyResolution(encoderMode);
 
-		String infoToDisplay;
-		if (encoderMode == EncoderMode.USER_2 || encoderMode == EncoderMode.USER_2_SHIFT) {
-			// Fetch dynamic parameter names from the active remote controls page.
-			CursorRemoteControlsPage remotePage = parent.getActiveRemoteControlsPage();
-			infoToDisplay = encoderMode.getDynamicInfo(remotePage);
-		} else {
-			infoToDisplay = encoderMode.getInfo();
-		}
-		oled.detailInfo("Encoder Mode", infoToDisplay);
+		showMode();
 		oled.clearScreenDelayed();
 	}
 
@@ -403,6 +559,8 @@ public class SequencEncoderHandler extends Layer {
 
 	@Override
 	protected void onDeactivate() {
+		sendWrite++;
+		touchedTrackRemote = -1;
 		padHandler.deactivateView();
 		currentLayer.deactivate();
 	}

@@ -7,6 +7,7 @@ import com.bitwig.extension.controller.api.*;
 import com.bitwig.extensions.framework.Layer;
 import com.bitwig.extensions.framework.values.BooleanValueObject;
 import com.bitwig.extensions.framework.values.DawColor;
+import java.util.EnumMap;
 
 class PadContainer {
 
@@ -47,6 +48,8 @@ class PadContainer {
     private final ParameterDisplayBinding[] sendBindings = new ParameterDisplayBinding[8];
 
     private final CursorRemoteControlsPage remoteControls;
+    private final EnumMap<StepParameterLocks.Bank, CursorRemoteControlsPage> lockControls =
+            new EnumMap<>(StepParameterLocks.Bank.class);
     private final ParameterDisplayBinding macro1Binding;
     private final ParameterDisplayBinding macro2Binding;
     private final ParameterDisplayBinding macro3Binding;
@@ -72,6 +75,7 @@ class PadContainer {
 
         for (int i = 0; i < 8; i++) {
             final Send sendItem = pad.sendBank().getItemAt(i);
+            if (i < 2) sendItem.exists().markInterested();
             // sendBindings[i] = new ParameterDisplayBinding(i + 2, index, sendItem, padHandler.getDiplayTarget(), false, null);
             sendBindings[i] = new ParameterDisplayBinding(i + 2, index, sendItem, padHandler.getDisplayTarget(), false);
         }
@@ -94,7 +98,23 @@ class PadContainer {
         volumeBinding = new ParameterDisplayBinding(0, index, pad.volume(), padHandler.getDisplayTarget(), false);
         panBinding = new ParameterDisplayBinding(1, index, pad.pan(), padHandler.getDisplayTarget(), true);
 
-        remoteControls = pad.createDeviceBank(1).getDevice(0).createCursorRemoteControlsPage(8);
+        Device device = pad.createDeviceBank(1).getDevice(0);
+        remoteControls = device.createCursorRemoteControlsPage(8);
+        for (var bank : StepParameterLocks.Bank.values()) {
+            CursorRemoteControlsPage page = device.createCursorRemoteControlsPage(
+                    bank == StepParameterLocks.Bank.MIXER ? "Fire P-Locks" : "Fire P-Locks 2",
+                    StepParameterLocks.SLOTS_PER_PAGE, "");
+            lockControls.put(bank, page);
+            page.pageCount().markInterested();
+            page.selectedPageIndex().markInterested();
+            page.getName().markInterested();
+            page.pageNames().addValueObserver(names -> StepParameterLocks.selectNamedPage(page, bank));
+            for (int slot = 0; slot < StepParameterLocks.SLOTS_PER_PAGE; slot++) {
+                Parameter parameter = page.getParameter(slot);
+                parameter.exists().markInterested();
+                parameter.name().markInterested();
+            }
+        }
         remoteControls.selectedPageIndex().markInterested();
         remoteControls.getName().markInterested();
         remoteControls.pageCount().markInterested();
@@ -121,6 +141,16 @@ class PadContainer {
 
     }
 
+
+    Parameter sendTarget(int slot) {
+        Parameter send = sendBindings[slot].getSource();
+        return send.exists().get() ? send : null;
+    }
+
+    CursorRemoteControlsPage lockControls(StepParameterLocks.Bank bank) {
+        CursorRemoteControlsPage page = lockControls.get(bank);
+        return StepParameterLocks.selectNamedPage(page, bank) ? page : null;
+    }
 
     public void bindParameters(final Layer layer) {
         layer.addBinding(volumeBinding);
@@ -164,7 +194,7 @@ class PadContainer {
             return;
         }
 
-        if (this.selected && padHandler.parent.getMulticlip() == null) {
+        if (this.selected) {
             padHandler.executePadSelection(this);
             padHandler.parent.setActiveRemoteControlsPage(remoteControls);
         }
@@ -203,15 +233,12 @@ class PadContainer {
 //        if (!exists) {
 //            return RgbLigthState.OFF;
 //        }
-        if (padHandler.parent.getMulticlip() != null ? padHandler.selectedPad == this : selected) {
+        if (selected) {
             return playing.returnTrueFalse(padColor.getBrightest(), padColor.getBrightend());
         }
         return playing.returnTrueFalse(padColor, padColor.getDimmed());
     }
 
-    void activateRemoteControls() {
-        padHandler.parent.setActiveRemoteControlsPage(remoteControls);
-    }
 
     public void select() {
         pad.selectInEditor();

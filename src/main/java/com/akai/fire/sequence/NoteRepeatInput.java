@@ -26,11 +26,13 @@ final class NoteRepeatInput {
     private int testPitch = -1;
     private long testGeneration;
     private boolean testing;
+    private final int[] held = new int[16];
 
     NoteRepeatInput(NoteInput input, Supplier<Track> target, Consumer<String> diagnostic) {
         this.diagnostic = diagnostic;
         this.input = input;
         this.target = target;
+        Arrays.fill(held, -1);
         arp = input.arpeggiator();
         arp.isEnabled().addValueObserver(value -> diagnostic.accept("NATIVE_REPEAT_ENABLED " + value));
         arp.usePressureToVelocity().addValueObserver(value -> diagnostic.accept("NATIVE_REPEAT_PRESSURE_VELOCITY " + value));
@@ -42,7 +44,7 @@ final class NoteRepeatInput {
 
     private void configure() {
         arp.mode().set("all");
-        // One octave means the held pitches only; zero can produce no repeats.
+        // One octave repeats only the original pitches.
         arp.octaves().set(1);
         arp.isFreeRunning().set(false);
         arp.usePressureToVelocity().set(false);
@@ -116,20 +118,29 @@ final class NoteRepeatInput {
         mapping();
     }
 
-    /** Select always bypasses repeat quantization, even with BROWSER enabled. */
     void audition(boolean enabled) {
         if (audition == enabled) return;
         release();
         audition = enabled;
-        arp.isEnabled().set(active && !audition);
-        mapping();
+        if (!testing) arp.isEnabled().set(active && !audition);
     }
 
-    void startNote(int pitch, int velocity) { input.sendRawMidiEvent(0x90, pitch, velocity); }
+    // Hardware notes themselves stay in Bitwig's native input path. The callbacks
+    // only remember pitches so changing Select/bank/route can release old holds,
+    // even after their hardware keys have been filtered out by the new mapping.
+    void pad(int index, boolean pressed) {
+        if (index < 0 || index >= held.length) return;
+        int pitch = offset + index;
+        held[index] = pressed && lastMapped && pitch >= 0 && pitch < 128 ? pitch : -1;
+    }
 
-    void stopNote(int pitch) { input.sendRawMidiEvent(0x80, pitch, 0); }
-
-    void release() { arp.releaseNotes(); }
+    void release() {
+        arp.releaseNotes();
+        for (int i = 0; i < held.length; i++) {
+            if (held[i] >= 0) input.sendRawMidiEvent(0x80, held[i], 0);
+            held[i] = -1;
+        }
+    }
 
     void observeNotes(int lane, PlayingNote[] notes) {
         if (testing) diagnostic.accept("NATIVE_INPUT_OBSERVED lane=" + lane + " notes="
@@ -139,7 +150,9 @@ final class NoteRepeatInput {
     private void mapping() {
         Integer[] table = new Integer[128];
         Arrays.fill(table, -1);
-        boolean mapped = active && !audition && context && routed && !testing;
+        // Select enables plain native playing; BROWSER independently enables the
+        // native arpeggiator. Gating this on repeat's active flag silences Select.
+        boolean mapped = context && routed && !testing;
         if (mapped != lastMapped || offset != lastOffset) {
             diagnostic.accept("NATIVE_REPEAT_MAP enabled=" + mapped + " offset=" + offset + " routed=" + routed);
             lastMapped = mapped;
@@ -161,6 +174,7 @@ final class NoteRepeatInput {
 
     Runnable testC1(int velocity, boolean repeat, int octaves) {
         if (!routed || !routedTrack.exists().get()) return null;
+        release();
         cancelTest();
         configure();
         testing = true;

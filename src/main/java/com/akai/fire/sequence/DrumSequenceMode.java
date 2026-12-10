@@ -44,9 +44,8 @@ public class DrumSequenceMode extends Layer {
 
     private final CursorTrack cursorTrack;
     private final PinnableCursorClip cursorClip;
-    private final CursorTrack editTrack;
-    private final MulticlipTarget multiclip;
-    private final FineNudge fineNudge;
+    private final DrumClipWindow rackWindow;
+    private final NativeNudge nudge;
 
 //    private Clip cursorClipLauncher;
 
@@ -76,7 +75,7 @@ public class DrumSequenceMode extends Layer {
     private final double gatePercent = 0.48;
     private boolean markIgnoreOrigLen = false;
     private final AccentHandler accentHandler;
-    private GrooveControl grooveControl;
+    private final GrooveControl grooveControl;
     private NoteAction pendingAction;
     private NoteSnapshot copyNote = null;
     private int blinkState;
@@ -110,36 +109,14 @@ public class DrumSequenceMode extends Layer {
         cursorTrack = driver.getViewControl().getCursorTrack();
         cursorTrack.name().markInterested();
         cursorTrack.isPinned().markInterested();
-        final SettableEnumValue clipSource = host.getPreferences().getEnumSetting(
-                "Clip source (reload extension)", "Sequencer",
-                new String[]{"Selected track", "Group child tracks"}, "Selected track");
-        clipSource.markInterested();
-        final boolean childClips = clipSource.get().equals("Group child tracks");
-        driver.getDiagnosticLog().log("CLIP_SOURCE mode=" + clipSource.get() + " childClips=" + childClips);
-        editTrack = childClips
-                ? host.createCursorTrack("FIRE_CHILD_CLIP", "Fire child clip", 0, 16, false)
-                : cursorTrack;
-        cursorClip = editTrack.createLauncherCursorClip("SQClip", "SQClip", 32, 1);
-        fineNudge = new FineNudge(host, editTrack, cursorClip, driver.getDiagnosticLog()::log);
-        multiclip = childClips ? new MulticlipTarget(host, cursorTrack, editTrack, cursorClip,
-                fineNudge.clip(), this::clearClipContext, this::positionReady, () -> prepareMulticlipPads(driver),
-                this::syncMulticlipLane, message -> {
-                    oled.paramInfo("Multiclip", message);
-                    oled.clearScreenDelayed();
-                },
-                driver.getDiagnosticLog()::log) : null;
-        if (multiclip != null) {
-            multiclip.initPreferences(host.getPreferences());
-            multiclip.bindSceneSettings(driver.getSceneSelectionSettings());
-        }
-        grooveControl = new GrooveControl(host, editTrack, cursorClip, this, driver.getDiagnosticLog()::log);
+        cursorClip = cursorTrack.createLauncherCursorClip("SQClip", "SQClip", 32, 1);
+        positionHandler = new StepViewPosition(cursorClip, 32, "AKAI");
+        rackWindow = new DrumClipWindow(host, cursorTrack, cursorClip);
+        nudge = new NativeNudge(rackWindow);
+        grooveControl = new GrooveControl(host, rackWindow, this, driver.getDiagnosticLog()::log);
         grooveControl.initLock();
-        cursorClip.exists().addValueObserver(value -> grooveContextChanged());
-        cursorClip.getTrack().position().addValueObserver(value -> grooveContextChanged());
-        cursorClip.clipLauncherSlot().sceneIndex().addValueObserver(value -> grooveContextChanged());
 
         cursorClip.addNoteStepObserver(this::handleNoteStep);
-        fineNudge.clip().addNoteStepObserver(this::handleFineNoteStep);
         cursorClip.playingStep().addValueObserver(this::handlePlayingStep);
         cursorClip.getLoopLength().addValueObserver(clipLength -> {
             if (markIgnoreOrigLen) {
@@ -148,13 +125,11 @@ public class DrumSequenceMode extends Layer {
         });
         cursorClip.isPinned().markInterested();
         cursorClip.exists().markInterested();
-        cursorClip.exists().addValueObserver(exists -> resetEuclideanPattern());
-        cursorClip.clipLauncherSlot().sceneIndex().addValueObserver(index -> resetEuclideanPattern());
-        cursorClip.getTrack().position().addValueObserver(index -> resetEuclideanPattern());
+        cursorClip.exists().addValueObserver(exists -> clearClipContext());
+        cursorClip.clipLauncherSlot().sceneIndex().addValueObserver(index -> clearClipContext());
+        cursorClip.getTrack().position().addValueObserver(index -> clearClipContext());
         cursorClip.getLoopStart().addValueObserver(start -> resetEuclideanPattern());
         cursorClip.getLoopLength().addValueObserver(length -> resetEuclideanPattern());
-
-        positionHandler = new StepViewPosition(cursorClip, 32, "AKAI");
 
         padHandler = new PadHandler(driver, this, mainLayer, muteLayer, soloLayer);
 
@@ -206,23 +181,7 @@ public class DrumSequenceMode extends Layer {
     }
 
 
-    private void syncMulticlipLane(int note) {
-        padHandler.syncMulticlipLane(note);
-    }
-
-    private void prepareMulticlipPads(AkaiFireDrumSeqExtension driver) {
-        driver.getViewControl().getDrumPadBank().scrollPosition().set(36);
-        driver.getDiagnosticLog().log("PAD_INPUT_RACK position=" + cursorTrack.position().get()
-                + " name=" + cursorTrack.name().get());
-        padHandler.rackReady();
-    }
-
-    private void positionReady() {
-        positionHandler.setPage(0);
-        fineNudge.focus(multiclip.midiNote());
-    }
-
-    int noteChannel() { return multiclip == null ? 0 : multiclip.midiChannel(); }
+    int noteChannel() { return 0; }
 
     void clearNoteRow() {
         if (grooveControl != null) grooveControl.notesEdited();
@@ -230,29 +189,20 @@ public class DrumSequenceMode extends Layer {
     }
 
     void setLogicalStep(int channel, int step, int velocity, double duration) {
+        setLogicalStep(channel, step, velocity, duration, 0);
+    }
+
+    void setLogicalStep(int channel, int step, int velocity, double duration, double offset) {
         if (grooveControl != null) grooveControl.notesEdited();
-        fineNudge.setStep(channel, step, velocity, duration, getGridResolution(), positionHandler.getStepOffset());
+        cursorClip.setStep(channel, step, 0, velocity, duration, offset);
     }
 
     private void clearLogicalStep(int channel, int step) {
         if (grooveControl != null) grooveControl.notesEdited();
-        fineNudge.clearStep(channel, step, getGridResolution(), positionHandler.getStepOffset());
+        cursorClip.clearStep(channel, step, 0);
     }
 
     private void refreshStep(int step) {
-        List<NoteStep> mapped = fineNudge.pageNotes(getGridResolution(), positionHandler.getStepOffset());
-        if (mapped != null) {
-            NoteStep chosen = mapped.stream().filter(note -> note.x() == step).findFirst().orElse(null);
-            if (chosen == null) {
-                // Retain length shading, but don't light a second pad for an early onset.
-                for (int channel = 0; channel < 16; channel++) {
-                    NoteStep sustain = cursorClip.getStep(channel, step, 0);
-                    if (sustain.state() == State.NoteSustain) { chosen = sustain; break; }
-                }
-            }
-            assignments[step] = chosen;
-            return;
-        }
         NoteStep chosen = cursorClip.getStep(noteChannel(), step, 0);
         for (int channel = 0; channel < 16; channel++) {
             NoteStep candidate = cursorClip.getStep(channel, step, 0);
@@ -261,8 +211,6 @@ public class DrumSequenceMode extends Layer {
         }
         assignments[step] = chosen;
     }
-
-    FineNudge getFineNudge() { return fineNudge; }
 
     GrooveControl getGrooveControl() { return grooveControl; }
     private void grooveContextChanged() { if (grooveControl != null) grooveControl.invalidate(); }
@@ -274,7 +222,7 @@ public class DrumSequenceMode extends Layer {
         Arrays.fill(assignments, null);
         heldSteps.stream().toList().forEach(heldSteps::remove);
         stepHoldGesture.clear();
-        fineNudge.resetSelection();
+        nudge.resetSelection();
         addedSteps.clear();
         modifiedSteps.clear();
         expectedNoteChanges.clear();
@@ -282,19 +230,20 @@ public class DrumSequenceMode extends Layer {
         playingStep = -1;
     }
 
-    boolean clipReady() {
-        return multiclip == null || multiclip.ready();
-    }
+    boolean clipReady() { return cursorClip.exists().get(); }
 
-    boolean noteEditsReady() { return clipReady() && fineNudge.editsReady(getGridResolution()); }
+    CursorTrack getEditTrack() { return cursorTrack; }
 
-    CursorTrack getEditTrack() { return editTrack; }
-    MulticlipTarget getMulticlip() { return multiclip; }
+    boolean noteEditsReady() { return clipReady(); }
 
     void focusNote(final int note) {
-        if (multiclip != null) multiclip.selectNote(note);
         cursorClip.scrollToKey(note);
-        fineNudge.focus(note);
+        nudge.focus(note);
+    }
+
+    void timingGridChanged() {
+        rackWindow.grid(getGridResolution());
+        grooveContextChanged();
     }
 
     private void initModeButtons(final AkaiFireDrumSeqExtension driver) {
@@ -366,7 +315,6 @@ public class DrumSequenceMode extends Layer {
 
         final BiColorButton altButton = driver.getButton(NoteAssign.ALT);
         altButton.bind(mainLayer, altActive, BiColorLightState.GREEN_HALF, BiColorLightState.OFF);
-        altActive.addValueObserver(active -> fineNudge.resetSelection());
 
         final BiColorButton quantizeButton = driver.getButton(NoteAssign.NOTE);
         quantizeButton.bindPressed(mainLayer, this::toggleRecordQuantization, this::getQuantizationLightState);
@@ -389,31 +337,10 @@ public class DrumSequenceMode extends Layer {
         final BiColorButton resolutionButton = driver.getButton(NoteAssign.PERFORM);
         resolutionButton.bindPressed(mainLayer, resolutionHandler::handlePressed, resolutionHandler::getLightState);
 
-        final BiColorButton shiftLeftButton = driver.getButton(NoteAssign.BANK_L);
-        shiftLeftButton.bindPressed(mainLayer, p -> {
-            if (!p) return;
-            if (shiftActive.get()) {
-                // If shift is held, perform the undo action.
-                resetEuclideanPattern();
-                getApplication().undo();
-            } else {
-                // Otherwise, perform the move pattern action.
-                movePattern(p, -1);
-            }
-        }, BiColorLightState.HALF, BiColorLightState.OFF);
-
-        final BiColorButton shiftRightButton = driver.getButton(NoteAssign.BANK_R);
-        shiftRightButton.bindPressed(mainLayer, p -> {
-            if (!p) return;
-            if (shiftActive.get()) {
-                // If shift is held, perform the redo action.
-                resetEuclideanPattern();
-                getApplication().redo();
-            } else {
-                // Otherwise, perform the move pattern action.
-                movePattern(p, 1);
-            }
-        }, BiColorLightState.HALF, BiColorLightState.OFF);
+        driver.getButton(NoteAssign.BANK_L).bindPressed(mainLayer, pressed -> handleBankArrow(pressed, -1),
+                BiColorLightState.HALF, BiColorLightState.OFF);
+        driver.getButton(NoteAssign.BANK_R).bindPressed(mainLayer, pressed -> handleBankArrow(pressed, 1),
+                BiColorLightState.HALF, BiColorLightState.OFF);
 
         //This is used for a centralized location for pattern buttons
         bindPatternButtons(driver);
@@ -432,22 +359,7 @@ public class DrumSequenceMode extends Layer {
 
     private void handleSeqSelection(final int index, final boolean pressed) {
         if (!clipReady()) return;
-        fineNudge.logPad(index, pressed, getGridResolution(), positionHandler.getStepOffset());
-        if (multiclip != null && !cursorClip.exists().get()) {
-            if (pressed && !copyHeld.get() && !fixedLengthHeld.get()) {
-                int velocity = accentHandler.velocityForNewStep(index);
-                double duration = positionHandler.getGridResolution() * gatePercent;
-                multiclip.createClip(() -> setLogicalStep(noteChannel(), index, velocity, duration));
-            }
-            return;
-        }
-        // An in-flight move is not an empty pad. Ignore new presses until confirmed.
-        if (pressed && cursorClip.exists().get() && !fineNudge.editsReady(getGridResolution())) {
-            oled.paramInfo("Step sync", "Waiting for note update");
-            oled.clearScreenDelayed();
-            return;
-        }
-        fineNudge.resetSelection();
+        nudge.resetSelection();
         refreshStep(index);
         final NoteStep note = assignments[index];
         if (!pressed && heldSteps.stream().noneMatch(step -> step == index)) return;
@@ -493,9 +405,9 @@ public class DrumSequenceMode extends Layer {
             final double duration = copyNote.duration();
             expectedNoteChanges.put(noteChannel() * 32 + index, copyNote);
             registerManualEuclideanStep(index, true);
-            setLogicalStep(noteChannel(), index, vel, duration);
+            setLogicalStep(noteChannel(), index, vel, duration, copyNote.offset());
         } else if (note != null && note.state() == State.NoteOn) {
-            copyNote = NoteSnapshot.capture(note);
+            copyNote = captureNote(note);
         }
     }
 
@@ -544,33 +456,43 @@ public class DrumSequenceMode extends Layer {
         }
     }
 
-    private void movePattern(final boolean pressed, final int dir) {
-        if (!pressed || !clipReady()) return;
-        final Set<Integer> held = heldSteps.stream().collect(Collectors.toSet());
-        if (!held.isEmpty() || isAltHeld()) {
-            // Fine timing keeps logical slots fixed, so generated notes retain Euclidean ownership.
-            // Only pad insertion/deletion/copy transfers a slot to manual ownership.
-            modifiedSteps.addAll(held);
-            int moved = fineNudge.move(dir, !held.isEmpty(), fineStep -> held.isEmpty() || held.contains(
-                    fineNudge.logicalStep(fineStep, getGridResolution(), positionHandler.getStepOffset())),
-                    getGridResolution());
-            if (moved >= 0) {
-                oled.paramInfo(held.isEmpty() ? "Nudge loop" : "Nudge held", fineNudge.offsetText(),
-                        fineNudge.wasLimited() ? "40% step limit" : moved > 0 ? "This hold | " + moved + " notes moved" : "No movable notes");
-            } else {
-                oled.paramInfo("Fine nudge", "Clip not ready / unsupported");
+    private void handleBankArrow(boolean pressed, int direction) {
+        if (!pressed) return;
+        if (shiftActive.get()) {
+            resetEuclideanPattern();
+            if (direction < 0) getApplication().undo();
+            else getApplication().redo();
+        } else if (isAltHeld()) {
+            if (clipReady()) {
+                heldSteps.stream().forEach(modifiedSteps::add);
+                movePatternWhole(direction);
             }
-            oled.clearScreenDelayed();
+        } else if (hasHeldSteps()) {
+            if (clipReady()) nudgeHeldSteps(direction);
         } else {
-            movePatternWhole(dir);
+            encoderLayer.browseLockSlots(direction);
         }
+    }
+
+    private void nudgeHeldSteps(int direction) {
+        Set<Integer> held = heldSteps.stream().collect(Collectors.toSet());
+        // Offset writes keep the logical slots and their Euclidean ownership.
+        modifiedSteps.addAll(held);
+        grooveControl.notesEdited();
+        int moved = nudge.move(direction, held, positionHandler.getStepOffset());
+        if (moved >= 0) {
+            oled.paramInfo("Nudge held", nudge.offsetText(),
+                    nudge.wasLimited() ? "40% step limit" : moved > 0 ? "This hold | " + moved + " notes moved" : "No movable notes");
+        } else {
+            oled.paramInfo("Fine nudge", "Clip not ready / unsupported");
+        }
+        oled.clearScreenDelayed();
     }
 
     // Rotate the visible page, leaving notes on other pages intact.
     private void movePatternWhole(final int dir) {
-        if (!fineNudge.editsReady(getGridResolution())) return;
         resetEuclideanPattern();
-        final List<NoteSnapshot> notes = getOnNotes().stream().map(NoteSnapshot::capture).toList();
+        final List<NoteSnapshot> notes = getOnNotes().stream().map(this::captureNote).toList();
         final int availableSteps = Math.min(32, positionHandler.getAvailableSteps());
         if (availableSteps < 1) return;
         for (NoteSnapshot note : notes) clearLogicalStep(note.channel(), note.x());
@@ -585,7 +507,7 @@ public class DrumSequenceMode extends Layer {
             if (!shiftActive.get()) {
                 expectedNoteChanges.put(noteStep.channel() * 32 + pos, noteStep);
             }
-            setLogicalStep(noteStep.channel(), pos, (int) Math.round(noteStep.velocity() * 127), noteStep.duration());
+            setLogicalStep(noteStep.channel(), pos, (int) Math.round(noteStep.velocity() * 127), noteStep.duration(), noteStep.offset());
         }
     }
 
@@ -594,22 +516,8 @@ public class DrumSequenceMode extends Layer {
         return cursorTrack.isPinned().get() ? BiColorLightState.HALF : BiColorLightState.OFF;
     }
 
-    public boolean followPlayingSceneShortcut() {
-        if (shiftActive.get()) return false;
-        if (multiclip != null) multiclip.followPlayingScene();
-        else {
-            oled.paramInfo("Follow scene", "Group child mode only");
-            oled.clearScreenDelayed();
-        }
-        return true;
-    }
-
     private void handleClipPinning(final boolean pressed) {
         if (pressed) {
-            if (multiclip != null) {
-                multiclip.acquireGroup();
-                return;
-            }
             cursorTrack.isPinned().toggle();
             oled.paramInfo((cursorTrack.isPinned().get() ? "UNPIN" : "PIN") + " Track", "TR:" + cursorTrack.name().get());
         } else {
@@ -676,16 +584,14 @@ public class DrumSequenceMode extends Layer {
             oled.clearScreenDelayed();
             return;
         }
-        if (!fineNudge.editsReady(getGridResolution())) return;
         final int offset = positionHandler.getStepOffset();
         final double resolution = getGridResolution();
         final boolean[] occupied = new boolean[steps];
-        boolean mappedGrid = fineNudge.mapsGrid(resolution);
         for (int step = 0; step < steps; step++) {
             // Protect sustained notes and notes on every MIDI channel as well.
             for (int channel = 0; channel < 16; channel++) {
                 State state = cursorClip.getStep(channel, step, 0).state();
-                if (state == State.NoteSustain || (!mappedGrid && state == State.NoteOn)) {
+                if (state == State.NoteSustain || state == State.NoteOn) {
                     occupied[step] = true;
                     break;
                 }
@@ -841,16 +747,20 @@ public class DrumSequenceMode extends Layer {
         notes.forEach(s -> modifiedSteps.add(s.x()));
     }
 
+    boolean hasHeldSteps() { return heldSteps.stream().findAny().isPresent(); }
+
     List<NoteStep> getHeldNotes() {
-        if (!clipReady() || !fineNudge.editsReady(getGridResolution())) return List.of();
+        if (!clipReady()) return List.of();
         final Set<Integer> held = heldSteps.stream().collect(Collectors.toSet());
         return getOnNotes().stream().filter(note -> held.contains(note.x())).toList();
     }
 
+    NoteSnapshot captureNote(NoteStep note) {
+        return NoteSnapshot.capture(note, padHandler.lockTargets());
+    }
+
     List<NoteStep> getOnNotes() {
-        if (!clipReady() || !fineNudge.editsReady(getGridResolution())) return List.of();
-        List<NoteStep> mapped = fineNudge.pageNotes(getGridResolution(), positionHandler.getStepOffset());
-        if (mapped != null) return mapped;
+        if (!clipReady()) return List.of();
         List<NoteStep> notes = new ArrayList<>();
         for (int step = 0; step < Math.min(32, positionHandler.getAvailableSteps()); step++) {
             for (int channel = 0; channel < 16; channel++) {
@@ -910,22 +820,12 @@ public class DrumSequenceMode extends Layer {
 
         refreshStep(newStep);
         final int key = noteStep.channel() * 32 + newStep;
-        if (!fineNudge.mapsGrid(getGridResolution()) && noteStep.state() == State.NoteOn && expectedNoteChanges.containsKey(key)) {
+        if (noteStep.state() == State.NoteOn && expectedNoteChanges.containsKey(key)) {
             final NoteSnapshot previousStep = expectedNoteChanges.get(key);
             expectedNoteChanges.remove(key);
             previousStep.applyTo(noteStep);
+            StepParameterLocks.apply(noteStep, previousStep.parameterLocks(), padHandler.lockTargets());
         }
-    }
-
-    private void handleFineNoteStep(NoteStep note) {
-        if (!clipReady() || !fineNudge.mapsGrid(getGridResolution()) || note.state() != State.NoteOn) return;
-        int slot = fineNudge.logicalStep(note.x(), getGridResolution(), positionHandler.getStepOffset());
-        if (slot < 0 || slot >= 32) return;
-        // Pending copies are created exactly on the grid, not on an adjacent early note.
-        double beat = cursorClip.getLoopStart().get() + note.x() * FineNudge.STEP_BEATS;
-        if (Math.abs(beat / getGridResolution() - (positionHandler.getStepOffset() + slot)) > 1e-6) return;
-        NoteSnapshot pending = expectedNoteChanges.remove(note.channel() * 32 + slot);
-        if (pending != null) pending.applyTo(note);
     }
 
     private void handlePlayingStep(final int playingStep) {
@@ -937,7 +837,6 @@ public class DrumSequenceMode extends Layer {
 
     @Override
     protected void onActivate() {
-        if (multiclip != null) multiclip.acquireGroup();
         currentLayer = mainLayer;
         mainLayer.activate();
         encoderLayer.activate();
@@ -947,7 +846,6 @@ public class DrumSequenceMode extends Layer {
     @Override
     protected void onDeactivate() {
         if (grooveControl != null) grooveControl.deactivate();
-        if (multiclip != null) multiclip.deactivate();
         resetEuclideanPattern();
         currentLayer.deactivate();
         shiftLayer.deactivate();

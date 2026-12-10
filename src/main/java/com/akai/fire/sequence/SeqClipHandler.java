@@ -105,11 +105,6 @@ public class SeqClipHandler {
         if (!pressed) {
             return;
         }
-        if (parent.getMulticlip() != null) {
-            parent.getMulticlip().scene(index, parent.isCopyHeld(), parent.isDeleteHeld(),
-                    parent.isShiftHeld(), parent.isAltHeld());
-            return;
-        }
         final boolean hasContent = slot.hasContent().get();
         if (hasContent) {
             if (parent.isDeleteHeld()) {
