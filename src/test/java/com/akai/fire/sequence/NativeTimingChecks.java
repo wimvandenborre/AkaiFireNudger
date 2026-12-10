@@ -132,7 +132,71 @@ public final class NativeTimingChecks {
         rack.node("createEqualsValue").publish(false);
         check(nudge.move(1, Set.of(1), 48) == -1, "clip switch blocks stale writes");
         groove.read(value -> fail("stale groove read succeeded"), error -> check(!error.isEmpty(), "stale groove read rejected"));
-        System.out.println("Native timing checks passed: held-only gestures, page and channel isolation, rapid readback, cap, groove and clip guards.");
+        checkChildGroove();
+        check(DrumSequenceMode.clippedLoopSteps(4, .25, -4) == 12
+                        && DrumSequenceMode.clippedLoopSteps(4, .25, 0) == 16,
+                "Alt + Select can turn a 16-step lane into 12 steps without changing its grid");
+        check(DrumSequenceMode.clippedLoopSteps(.25, .25, -4) == 1
+                        && DrumSequenceMode.clippedLoopSteps(64, .25, 4) == 256,
+                "independent lane loop edits stay within the editable timing window");
+        System.out.println("Native timing checks passed: held-only gestures, page and channel isolation, rapid readback, cap, parallel child clips, loop length and clip guards.");
+    }
+
+    private static void checkChildGroove() {
+        var shortRack = childRack(17, 3.0);
+        var longRack = childRack(18, 4.0);
+        Hit shortHit = shortRack.add(0, 5, 0);
+        Hit longHit = longRack.add(1, 5, 0);
+        GrooveSession.Port shortPort = childPort(shortRack, 17, 0);
+        GrooveSession.Port longPort = childPort(longRack, 18, 1);
+        GrooveSession.Read[] reads = new GrooveSession.Read[2];
+        shortPort.capture(value -> reads[0] = value, NativeTimingChecks::fail);
+        longPort.capture(value -> reads[1] = value, NativeTimingChecks::fail);
+        drain();
+        check(reads[0].loopLength() == 3 && reads[1].loopLength() == 4,
+                "parallel child reads keep each clip's own loop length");
+        GrooveEngine.Note before = reads[0].notes().get(0);
+        GrooveEngine.Note after = before.at(before.start() + 1.0 / 64);
+        check(before.pitch() == 36 && reads[1].notes().get(0).pitch() == 37,
+                "each private one-row cursor reports its assigned MIDI pitch");
+        shortPort.move(new GrooveSafety.Move(before, after));
+        check(shortHit.requested == .0625 && longHit.requested == 0,
+                "child groove changes the native offset on the requested clip only");
+        shortHit.offset = shortHit.requested;
+        shortPort.read(read -> check(read.notes().equals(java.util.List.of(after)), "child offset readback"), NativeTimingChecks::fail);
+        shortRack.node("clipLauncherSlot").node("sceneIndex").value = 8;
+        shortPort.read(read -> fail("stale child groove read succeeded"), error -> check(!error.isEmpty(), "scene change rejected"));
+        shortPort.release();
+        longPort.release();
+    }
+
+    private static Rack childRack(int position, double length) {
+        var rack = new Rack();
+        setClip(rack, position, 4, true);
+        rack.node("getLoopStart").value = 0.0;
+        rack.node("getLoopLength").value = length;
+        return rack;
+    }
+
+    private static GrooveSession.Port childPort(Rack rack, int position, int lane) {
+        var workerTrack = new Api("worker") {
+            @Override public Object invoke(Object proxy, Method method, Object[] args) {
+                if (method.getName().equals("createLauncherCursorClip")) return rack.proxy(PinnableCursorClip.class);
+                return super.invoke(proxy, method, args);
+            }
+        };
+        workerTrack.node("position").value = position;
+        var workerHost = new Api("host") {
+            @Override public Object invoke(Object proxy, Method method, Object[] args) {
+                if (method.getName().equals("createCursorTrack")) return workerTrack.proxy(CursorTrack.class);
+                return super.invoke(proxy, method, args);
+            }
+        };
+        var child = new Api("child");
+        child.node("exists").value = true;
+        child.node("position").value = position;
+        var worker = new NativeGrooveChild(workerHost.proxy(ControllerHost.class), lane, text -> {});
+        return worker.forTarget(new MulticlipTarget.GrooveChild(lane, child.proxy(Track.class), position, 4), .25);
     }
 
     private static void fail(String error) { throw new AssertionError(error); }

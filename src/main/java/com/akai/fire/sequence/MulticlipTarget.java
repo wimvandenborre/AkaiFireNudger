@@ -22,6 +22,7 @@ final class MulticlipTarget {
     private static final int SCENE_PAGE = PlayingSceneScanner.PAGE_SIZE;
     private final PinnableCursorClip clip;
     private final PinnableCursorClip fine;
+    private final boolean allPitchesInTimingView;
     private final Runnable invalidate;
     private final Runnable onReady;
     private final Runnable onGroup;
@@ -65,11 +66,19 @@ final class MulticlipTarget {
                    PinnableCursorClip clip, PinnableCursorClip fine, Runnable invalidate,
                    Runnable onReady, Runnable onGroup, IntConsumer onLane,
                    Consumer<String> feedback, Consumer<String> diagnostic) {
+        this(host, group, editor, clip, fine, false, invalidate, onReady, onGroup, onLane, feedback, diagnostic);
+    }
+
+    MulticlipTarget(ControllerHost host, CursorTrack group, CursorTrack editor,
+                   PinnableCursorClip clip, PinnableCursorClip timingView, boolean allPitchesInTimingView,
+                   Runnable invalidate, Runnable onReady, Runnable onGroup, IntConsumer onLane,
+                   Consumer<String> feedback, Consumer<String> diagnostic) {
         this.host = host;
         this.group = group;
         this.editor = editor;
         this.clip = clip;
-        this.fine = fine;
+        this.fine = timingView;
+        this.allPitchesInTimingView = allPitchesInTimingView;
         this.invalidate = invalidate;
         this.onReady = onReady;
         this.onGroup = onGroup;
@@ -104,6 +113,7 @@ final class MulticlipTarget {
             track.isGroup().markInterested();
             track.position().markInterested();
             track.name().markInterested();
+            track.color().markInterested();
             final int activityLane=i;
             track.playingNotes().addValueObserver(notes->{
                 childPlaying[activityLane]=notes.length>0;publishActivity();
@@ -327,6 +337,10 @@ final class MulticlipTarget {
                 || group.position().get() != groupPosition || index < 0 || index >= LANES) return false;
         Track track = children.getItemAt(index);
         return track.exists().get() && track.canHoldNoteData().get() && !track.isGroup().get();
+    }
+
+    Track childTrack(int index) {
+        return eligible(index) ? children.getItemAt(index) : null;
     }
 
     boolean auditionReady() {
@@ -579,7 +593,7 @@ final class MulticlipTarget {
                 return;
             }
             clip.scrollToKey(FIRST_NOTE + lane);
-            fine.scrollToKey(FIRST_NOTE + lane);
+            fine.scrollToKey(allPitchesInTimingView ? 0 : FIRST_NOTE + lane);
             onReady.run();
             host.scheduleTask(() -> {
                 if (ticket != generation || !active) return;

@@ -34,6 +34,10 @@ public final class StepViewPositionChecks {
         check(view.getAvailableSteps() == 16, "child loop length");
         view.setGridResolution(0.125);
         check(view.getStepOffset() == 32 && scrolled[0] == 32, "resolution respects loop origin");
+        double tripletGrid = 1.0 / 12;
+        view.setGridResolution(tripletGrid);
+        observers[0].valueChanged(7 * tripletGrid);
+        check(view.getAvailableSteps() == 7, "an exact seven-step triplet loop keeps its final step");
         System.out.println("Step view checks passed: nonzero loop start, paging, shorter child clips and grid changes.");
     }
     static void check(boolean ok, String message) { if (!ok) throw new AssertionError(message); }

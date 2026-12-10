@@ -1,3 +1,9 @@
+## 0.88-bitwig-6.2-multidrum-1
+
+- Restore direct child instrument clips on a separate API 26 branch. Held-step nudging writes native timing offsets, and Groove Shapes uses pinned native cursors for all populated lanes in the captured scene.
+- Alt + Select changes the selected child clip’s loop length. Pattern Up/Down browses step pages, while Shift + Knob Mode selects encoder alternates.
+- Use the selected child’s first instrument for `firelock1` and `firelock2` to respect Bitwig’s note ownership rules. Channel send locks address a child-local Drum Machine’s pad sends when available.
+
 ## 0.88-bitwig-6.2-6
 
 - Select the two modulation pages by name, `firelock1` on Mixer and `firelock2` on User 1. Bank Left and Right select slots 1–4 and 5–8.

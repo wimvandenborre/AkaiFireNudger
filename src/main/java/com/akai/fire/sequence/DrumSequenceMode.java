@@ -2,6 +2,7 @@ package com.akai.fire.sequence;
 
 import com.akai.fire.AkaiFireDrumSeqExtension;
 import com.akai.fire.NoteAssign;
+import com.akai.fire.ViewCursorControl;
 import com.akai.fire.control.BiColorButton;
 import com.akai.fire.control.RgbButton;
 import com.akai.fire.control.TouchEncoder;
@@ -43,6 +44,8 @@ public class DrumSequenceMode extends Layer {
     private final SequencEncoderHandler encoderLayer;
 
     private final CursorTrack cursorTrack;
+    private final CursorTrack editTrack;
+    private final MulticlipTarget multiclip;
     private final PinnableCursorClip cursorClip;
     private final DrumClipWindow rackWindow;
     private final NativeNudge nudge;
@@ -71,6 +74,7 @@ public class DrumSequenceMode extends Layer {
     private final BooleanValueObject soloActionsTaken = new BooleanValueObject();
 
     private int playingStep;
+    private double requestedLoopLength = Double.NaN;
     // This defines the length
     private final double gatePercent = 0.48;
     private boolean markIgnoreOrigLen = false;
@@ -109,11 +113,32 @@ public class DrumSequenceMode extends Layer {
         cursorTrack = driver.getViewControl().getCursorTrack();
         cursorTrack.name().markInterested();
         cursorTrack.isPinned().markInterested();
-        cursorClip = cursorTrack.createLauncherCursorClip("SQClip", "SQClip", 32, 1);
+        Preferences preferences = host.getPreferences();
+        SettableEnumValue clipSource = preferences.getEnumSetting("Clip source (reload extension)", "Sequencer",
+                new String[]{"Selected track", "Group child tracks"}, "Group child tracks");
+        clipSource.markInterested();
+        boolean childClips = "Group child tracks".equals(clipSource.get());
+        editTrack = childClips ? host.createCursorTrack("FIRE_CHILD_CLIP", "Fire child clip", 2, 16, false) : cursorTrack;
+        cursorClip = editTrack.createLauncherCursorClip("SQClip", "SQClip", 32, 1);
         positionHandler = new StepViewPosition(cursorClip, 32, "AKAI");
-        rackWindow = new DrumClipWindow(host, cursorTrack, cursorClip);
+        rackWindow = new DrumClipWindow(host, editTrack, cursorClip);
         nudge = new NativeNudge(rackWindow);
-        grooveControl = new GrooveControl(host, rackWindow, this, driver.getDiagnosticLog()::log);
+        cursorClip.clipLauncherSlot().isRecording().markInterested();
+        if (childClips) {
+            multiclip = new MulticlipTarget(host, cursorTrack, editTrack, cursorClip, rackWindow.clip, true,
+                    this::clearClipContext, this::childClipPositioned,
+                    () -> prepareChildPads(driver.getViewControl()), this::showChildLane,
+                    message -> {
+                        oled.paramInfo("Multidrum", message);
+                        oled.clearScreenDelayed();
+                    }, driver.getDiagnosticLog()::log);
+            multiclip.initPreferences(preferences);
+            multiclip.bindSceneSettings(new SceneSelectionSettings(preferences,
+                    () -> host.showPopupNotification("Fire: select the drum group")));
+        } else {
+            multiclip = null;
+        }
+        grooveControl = new GrooveControl(host, rackWindow, this, multiclip, driver.getDiagnosticLog()::log);
         grooveControl.initLock();
 
         cursorClip.addNoteStepObserver(this::handleNoteStep);
@@ -181,7 +206,23 @@ public class DrumSequenceMode extends Layer {
     }
 
 
-    int noteChannel() { return 0; }
+    private void prepareChildPads(ViewCursorControl control) {
+        control.getDrumPadBank().scrollPosition().set(MulticlipTarget.FIRST_NOTE);
+        padHandler.rackReady();
+    }
+
+    private void childClipPositioned() {
+        positionHandler.setPage(0);
+        int note = multiclip.midiNote();
+        nudge.focus(note);
+        padHandler.focusChildSends(note);
+    }
+
+    private void showChildLane(int note) {
+        padHandler.syncMulticlipLane(note - MulticlipTarget.FIRST_NOTE);
+    }
+
+    int noteChannel() { return multiclip == null ? 0 : multiclip.midiChannel(); }
 
     void clearNoteRow() {
         if (grooveControl != null) grooveControl.notesEdited();
@@ -223,6 +264,7 @@ public class DrumSequenceMode extends Layer {
         heldSteps.stream().toList().forEach(heldSteps::remove);
         stepHoldGesture.clear();
         nudge.resetSelection();
+        requestedLoopLength = Double.NaN;
         addedSteps.clear();
         modifiedSteps.clear();
         expectedNoteChanges.clear();
@@ -230,18 +272,24 @@ public class DrumSequenceMode extends Layer {
         playingStep = -1;
     }
 
-    boolean clipReady() { return cursorClip.exists().get(); }
+    boolean clipReady() { return cursorClip.exists().get() && (multiclip == null || multiclip.ready()); }
 
-    CursorTrack getEditTrack() { return cursorTrack; }
+    CursorTrack getEditTrack() { return editTrack; }
+    MulticlipTarget multiclip() { return multiclip; }
 
     boolean noteEditsReady() { return clipReady(); }
 
     void focusNote(final int note) {
-        cursorClip.scrollToKey(note);
-        nudge.focus(note);
+        if (multiclip != null) {
+            multiclip.selectNote(note);
+        } else {
+            cursorClip.scrollToKey(note);
+            nudge.focus(note);
+        }
     }
 
     void timingGridChanged() {
+        requestedLoopLength = Double.NaN;
         rackWindow.grid(getGridResolution());
         grooveContextChanged();
     }
@@ -315,6 +363,7 @@ public class DrumSequenceMode extends Layer {
 
         final BiColorButton altButton = driver.getButton(NoteAssign.ALT);
         altButton.bind(mainLayer, altActive, BiColorLightState.GREEN_HALF, BiColorLightState.OFF);
+        altActive.addValueObserver(active -> requestedLoopLength = Double.NaN);
 
         final BiColorButton quantizeButton = driver.getButton(NoteAssign.NOTE);
         quantizeButton.bindPressed(mainLayer, this::toggleRecordQuantization, this::getQuantizationLightState);
@@ -358,7 +407,16 @@ public class DrumSequenceMode extends Layer {
     }
 
     private void handleSeqSelection(final int index, final boolean pressed) {
+        if (multiclip != null && multiclip.ready() && !cursorClip.exists().get()) {
+            if (pressed && !copyHeld.get() && !fixedLengthHeld.get()) {
+                int velocity = accentHandler.velocityForNewStep(index);
+                double duration = getGridResolution() * gatePercent;
+                multiclip.createClip(() -> setLogicalStep(noteChannel(), index, velocity, duration));
+            }
+            return;
+        }
         if (!clipReady()) return;
+        if (multiclip != null && pressed && !fixedLengthHeld.get() && index >= positionHandler.getAvailableSteps()) return;
         nudge.resetSelection();
         refreshStep(index);
         final NoteStep note = assignments[index];
@@ -516,8 +574,18 @@ public class DrumSequenceMode extends Layer {
         return cursorTrack.isPinned().get() ? BiColorLightState.HALF : BiColorLightState.OFF;
     }
 
+    public boolean followPlayingSceneShortcut() {
+        if (multiclip == null || isShiftHeld()) return false;
+        multiclip.followPlayingScene();
+        return true;
+    }
+
     private void handleClipPinning(final boolean pressed) {
         if (pressed) {
+            if (multiclip != null) {
+                multiclip.acquireGroup();
+                return;
+            }
             cursorTrack.isPinned().toggle();
             oled.paramInfo((cursorTrack.isPinned().get() ? "UNPIN" : "PIN") + " Track", "TR:" + cursorTrack.name().get());
         } else {
@@ -528,6 +596,8 @@ public class DrumSequenceMode extends Layer {
     private void handleMainEncoder(final int inc) {
         if (isShiftHeld()) {
             handleEuclideanEncoder(inc);
+        } else if (multiclip != null && isAltHeld()) {
+            adjustChildLoopLength(inc);
         } else if (accentHandler.isHolding()) {
             accentHandler.handleMainEncoder(inc);
         } else if (resolutionHandler.isHolding()) {
@@ -535,6 +605,31 @@ public class DrumSequenceMode extends Layer {
         } else {
             padHandler.handleMainEncoder(inc);
         }
+    }
+
+    private void adjustChildLoopLength(int increment) {
+        if (!clipReady() || cursorClip.clipLauncherSlot().isRecording().get()) {
+            oled.paramInfo("Loop length", "Select an idle or playing clip");
+            oled.clearScreenDelayed();
+            return;
+        }
+        if (increment == 0) return;
+        double grid = getGridResolution();
+        double current = Double.isNaN(requestedLoopLength) ? cursorClip.getLoopLength().get() : requestedLoopLength;
+        int steps = clippedLoopSteps(current, grid, increment);
+        requestedLoopLength = steps * grid;
+        if (Math.abs(requestedLoopLength - current) > 1e-8) {
+            grooveControl.loopLengthChanged();
+            cursorClip.getLoopLength().set(requestedLoopLength);
+        }
+        oled.paramInfo("Loop length", steps + (steps == 1 ? " step" : " steps"), getPadInfo());
+        oled.clearScreenDelayed();
+    }
+
+    static int clippedLoopSteps(double length, double grid, int increment) {
+        int maximum = (int) Math.floor(DrumClipWindow.MAX_BEATS / grid);
+        long current = Math.round(length / grid);
+        return (int) Math.max(1, Math.min(maximum, current + increment));
     }
 
     /** Commit the current overlay; subsequent turns protect all notes now present. */
@@ -841,11 +936,13 @@ public class DrumSequenceMode extends Layer {
         mainLayer.activate();
         encoderLayer.activate();
         padHandler.activateNoteInput();
+        if (multiclip != null) multiclip.acquireGroup();
     }
 
     @Override
     protected void onDeactivate() {
         if (grooveControl != null) grooveControl.deactivate();
+        if (multiclip != null) multiclip.deactivate();
         resetEuclideanPattern();
         currentLayer.deactivate();
         shiftLayer.deactivate();
@@ -940,6 +1037,17 @@ public class DrumSequenceMode extends Layer {
         return activeRemoteControlsPage;
     }
 
+    private void scrollChildSteps(boolean forward) {
+        if (!clipReady()) return;
+        boolean canScroll = forward ? positionHandler.canScrollRight().get() : positionHandler.canScrollLeft().get();
+        if (!canScroll) return;
+        clearClipContext();
+        if (forward) positionHandler.scrollRight();
+        else positionHandler.scrollLeft();
+        oled.paramInfo("Steps", (positionHandler.getCurrentPage() + 1) + "/" + positionHandler.getPages(), getPadInfo());
+        oled.clearScreenDelayed();
+    }
+
     private void bindPatternButtons(AkaiFireDrumSeqExtension driver) {
         // Get the shared PatternButtons instance (make sure it’s created during init)
         PatternButtons patternButtons = driver.getPatternButtons();
@@ -950,8 +1058,9 @@ public class DrumSequenceMode extends Layer {
         // Bind a unified callback for the UP button:
         patternButtons.setUpCallback(pressed -> {
             if (pressed) {
-                if (altActive.get()) {
-                    // When Alt is held, scroll pads
+                if (multiclip != null) {
+                    scrollChildSteps(true);
+                } else if (altActive.get()) {
                     padHandler.scrollForward(true);
                 } else {
                     // Otherwise, toggle the encoder shift mode
@@ -963,8 +1072,9 @@ public class DrumSequenceMode extends Layer {
         // Bind a unified callback for the DOWN button:
         patternButtons.setDownCallback(pressed -> {
             if (pressed) {
-                if (altActive.get()) {
-                    // When Alt is held, scroll pads backward
+                if (multiclip != null) {
+                    scrollChildSteps(false);
+                } else if (altActive.get()) {
                     padHandler.scrollBackward(true);
                 } else {
                     // Otherwise, toggle the encoder shift mode

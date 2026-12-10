@@ -36,7 +36,7 @@ final class NativeGroovePort implements GrooveSession.Port {
         transport.isPlaying().markInterested();
         window.clip.addNoteStepObserver(note -> {
             if (binding == null || revision != window.revision() || note.x() < 0 || note.x() >= window.steps()) return;
-            Cell cell = new Cell(note.channel(), note.x(), note.y());
+            Cell cell = new Cell(note.channel(), note.x(), window.firstKey() + note.y());
             if (note.state() == NoteStep.State.NoteOn) occupied.add(cell.key());
             else {
                 occupied.remove(cell.key());
@@ -55,10 +55,10 @@ final class NativeGroovePort implements GrooveSession.Port {
         binding = new Object();
         revision = window.revision();
         for (int step = 0; step < window.steps(); step++) {
-            for (int pitch = 0; pitch < 128; pitch++) {
+            for (int row = 0; row < window.keyCount(); row++) {
                 for (int channel = 0; channel < 16; channel++) {
-                    if (window.clip.getStep(channel, step, pitch).state() == NoteStep.State.NoteOn)
-                        occupied.add(new Cell(channel, step, pitch).key());
+                    if (window.clip.getStep(channel, step, row).state() == NoteStep.State.NoteOn)
+                        occupied.add(new Cell(channel, step, window.firstKey() + row).key());
                 }
             }
         }
@@ -117,7 +117,7 @@ final class NativeGroovePort implements GrooveSession.Port {
     }
 
     private boolean valid() { return binding != null && window.ready() && window.revision() == revision; }
-    private NoteStep getStep(Cell cell) { return window.clip.getStep(cell.channel(), cell.step(), cell.pitch()); }
+    private NoteStep getStep(Cell cell) { return window.clip.getStep(cell.channel(), cell.step(), cell.pitch() - window.firstKey()); }
     private double anchorBeat(Cell cell) { return (window.firstStep() + cell.step()) * window.grid(); }
 
     private double observedStart(Cell cell, NoteStep step) {

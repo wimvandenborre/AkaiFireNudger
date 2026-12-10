@@ -7,7 +7,7 @@ import com.bitwig.extension.controller.api.*;
 import com.bitwig.extensions.framework.Layer;
 import com.bitwig.extensions.framework.values.BooleanValueObject;
 import com.bitwig.extensions.framework.values.DawColor;
-import java.util.EnumMap;
+import java.util.Map;
 
 class PadContainer {
 
@@ -42,14 +42,14 @@ class PadContainer {
     private final BooleanValueObject playing;
     private boolean selected;
     private boolean exists;
+    private final Device padDevice;
 
     private final ParameterDisplayBinding volumeBinding;
     private final ParameterDisplayBinding panBinding;
     private final ParameterDisplayBinding[] sendBindings = new ParameterDisplayBinding[8];
 
     private final CursorRemoteControlsPage remoteControls;
-    private final EnumMap<StepParameterLocks.Bank, CursorRemoteControlsPage> lockControls =
-            new EnumMap<>(StepParameterLocks.Bank.class);
+    private final Map<StepParameterLocks.Bank, CursorRemoteControlsPage> lockControls;
     private final ParameterDisplayBinding macro1Binding;
     private final ParameterDisplayBinding macro2Binding;
     private final ParameterDisplayBinding macro3Binding;
@@ -98,23 +98,10 @@ class PadContainer {
         volumeBinding = new ParameterDisplayBinding(0, index, pad.volume(), padHandler.getDisplayTarget(), false);
         panBinding = new ParameterDisplayBinding(1, index, pad.pan(), padHandler.getDisplayTarget(), true);
 
-        Device device = pad.createDeviceBank(1).getDevice(0);
-        remoteControls = device.createCursorRemoteControlsPage(8);
-        for (var bank : StepParameterLocks.Bank.values()) {
-            CursorRemoteControlsPage page = device.createCursorRemoteControlsPage(
-                    bank == StepParameterLocks.Bank.MIXER ? "Fire P-Locks" : "Fire P-Locks 2",
-                    StepParameterLocks.SLOTS_PER_PAGE, "");
-            lockControls.put(bank, page);
-            page.pageCount().markInterested();
-            page.selectedPageIndex().markInterested();
-            page.getName().markInterested();
-            page.pageNames().addValueObserver(names -> StepParameterLocks.selectNamedPage(page, bank));
-            for (int slot = 0; slot < StepParameterLocks.SLOTS_PER_PAGE; slot++) {
-                Parameter parameter = page.getParameter(slot);
-                parameter.exists().markInterested();
-                parameter.name().markInterested();
-            }
-        }
+        padDevice = pad.createDeviceBank(1).getDevice(0);
+        padDevice.exists().markInterested();
+        remoteControls = padDevice.createCursorRemoteControlsPage(8);
+        lockControls = padHandler.parent.multiclip() == null ? StepParameterLocks.createPages(padDevice) : Map.of();
         remoteControls.selectedPageIndex().markInterested();
         remoteControls.getName().markInterested();
         remoteControls.pageCount().markInterested();
@@ -151,6 +138,8 @@ class PadContainer {
         CursorRemoteControlsPage page = lockControls.get(bank);
         return StepParameterLocks.selectNamedPage(page, bank) ? page : null;
     }
+
+    CursorRemoteControlsPage remotes() { return remoteControls; }
 
     public void bindParameters(final Layer layer) {
         layer.addBinding(volumeBinding);
@@ -194,7 +183,7 @@ class PadContainer {
             return;
         }
 
-        if (this.selected) {
+        if (this.selected && padHandler.parent.multiclip() == null) {
             padHandler.executePadSelection(this);
             padHandler.parent.setActiveRemoteControlsPage(remoteControls);
         }
@@ -230,13 +219,21 @@ class PadContainer {
     }
 
     public RgbLigthState getColor() {
-//        if (!exists) {
-//            return RgbLigthState.OFF;
-//        }
-        if (selected) {
-            return playing.returnTrueFalse(padColor.getBrightest(), padColor.getBrightend());
+        MulticlipTarget multidrum = padHandler.parent.multiclip();
+        if (multidrum != null && multidrum.childTrack(index) == null) return RgbLigthState.OFF;
+        RgbLigthState color = displayColor();
+        if (multidrum == null ? selected : padHandler.selectedPad == this) {
+            return playing.returnTrueFalse(color.getBrightest(), color.getBrightend());
         }
-        return playing.returnTrueFalse(padColor, padColor.getDimmed());
+        return playing.returnTrueFalse(color, color.getDimmed());
+    }
+
+    RgbLigthState displayColor() {
+        if (padHandler.parent.multiclip() != null && !padDevice.exists().get()) {
+            Track child = padHandler.parent.multiclip().childTrack(index);
+            if (child != null) return ColorLookup.getColor(child.color().get());
+        }
+        return padColor;
     }
 
 

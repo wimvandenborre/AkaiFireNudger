@@ -2,7 +2,7 @@
 
 A Bitwig Studio drum-sequencer extension for the Akai Fire, based on Eric Ahrens' controller code, with additional work by R. Hawtin and this fork. This README describes the additions and changed controls in this version; [CHANGES.md](CHANGES.md) contains the development history.
 
-Current build: **`0.88-bitwig-6.2-6`**. Requires **Bitwig Studio 6.2 Beta 1 or later** (Controller API 26). One instrument track with a Drum Machine and one launcher MIDI clip holds the full drum pattern.
+Current build: **`0.88-bitwig-6.2-multidrum-1`**. Requires **Bitwig Studio 6.2 Beta 1 or later** (Controller API 26). Multidrum uses one launcher MIDI clip per drum, so each child track can loop independently.
 
 ## Differences from Eric's original
 
@@ -27,6 +27,8 @@ Current build: **`0.88-bitwig-6.2-6`**. Requires **Bitwig Studio 6.2 Beta 1 or l
 | Shift + Alt + turn Select | Rotate the Euclidean pattern. |
 | Hold step pad(s) + Bank left/right | Nudge those notes earlier/later. |
 | Bank left/right alone in Mixer or User 1 modulation mode | Select remote slots 1–4 or 5–8. |
+| Alt + turn Select, in group mode | Set the selected child clip’s loop length in steps. |
+| Pattern Up/Down, in group mode | Browse the selected child clip’s step pages. |
 | Alt + Bank left/right | Rotate the selected drum’s visible step page by one grid step. |
 | Shift + Bank left/right | Undo/redo. |
 | Hold first left button (Select) + top-row pad | Audition the drum without changing the editing lane. |
@@ -38,15 +40,15 @@ Current build: **`0.88-bitwig-6.2-6`**. Requires **Bitwig Studio 6.2 Beta 1 or l
 | Hold STEP + turn Select | Adjust the displayed groove field. |
 | NOTE | Toggle record quantization between Off and 1/16. |
 | DRUM | Toggle Bitwig Fill mode. |
-| Pattern/Metronome button | Toggle clip-launcher automation write. |
-| STOP | Toggle track pinning. |
+| Metronome | Select the playing child scene in group mode. Shift + Metronome toggles launcher automation write. |
+| STOP | Acquire the configured group, or toggle track pinning in single-track mode. |
 | Shift + drum pad / clip pad | Cycle its colour through the predefined palette. |
 | Shift + double clip length using Last Step | Duplicate the clip content as its length doubles. |
 | Shift + knob-mode button | Toggle the current encoder mode's alternate bank, where available. |
 
 Select + top-row pad auditions immediately by forwarding the original hardware MIDI through the explicitly routed native note input. While Select is held, the arpeggiator is disabled even when BROWSER is on. Releasing Select first releases any held audition notes.
 
-BROWSER repeat uses Bitwig's native arpeggiator and transport clock, with one octave (the original held pitches), straight/triplet rates, fixed Normal/Accent velocity and 50% gate. Shuffle, humanize and pressure-derived velocity are disabled. Release a pad or toggle BROWSER off to stop. Assign Fire's MIDI input and output ports in Bitwig's controller settings and enable its native MIDI input. The extension routes it to the current Drum Machine track and excludes it from All Inputs. Repeat hits never use controller timers.
+BROWSER repeat uses Bitwig's native arpeggiator and transport clock, with one octave (the original held pitches), straight/triplet rates, fixed Normal/Accent velocity and 50% gate. Shuffle, humanize and pressure-derived velocity are disabled. Release a pad or toggle BROWSER off to stop. Assign Fire's MIDI input and output ports in Bitwig's controller settings and enable its native MIDI input. The extension routes it to the shared group Drum Machine in multidrum mode, or to the selected track in single-track mode, and excludes it from All Inputs. Repeat hits never use controller timers.
 
 The first pad row selects drums; the last two rows provide a 32-step sequencer page. Under **Functionalities → Second Row**, choose `Mute-Row` or `ClipLaunch-Row`, then restart the extension/host to apply the layout.
 
@@ -74,14 +76,16 @@ Bitwig stores timing as a signed offset relative to the nearest grid step. A not
 
 Timing edits use grid-aligned loops of up to **64 beats**. At the first step, an early nudge writes a negative native offset. Playback of that onset at the loop boundary is handled by Bitwig.
 
-## Set up the drum rack
+## Set up multidrum
 
-1. Put a **Drum Machine** on an instrument track.
-2. Select a launcher MIDI clip on that track. Use the second-row **ClipLaunch-Row** layout to create or launch clips from the Fire.
-3. Pick a drum with the Fire's top row, then sequence its hits on the two step rows. Other drums share the clip on their own pitches.
-4. Press **STOP** to pin or unpin the track for editing.
+1. Put a **Drum Machine** on the group’s master chain. Add a direct instrument child track for each drum and route its **note output** to the group’s Drum Machine if it shares that rack.
+2. Place the child launcher clips in the same scene. From the first child onward, the top row edits MIDI notes **36–51**. New notes use MIDI channels **1–16** respectively, as in the original setup.
+3. In the Fire controller settings, use **Sequencer → Clip source → Group child tracks**. **Hard pin group track** chooses the group by track number. Set it to **0** to acquire the selected group instead, then press **STOP**.
+4. Launch a scene and press **Metronome** to bring its clips under Fire editing. The optional **ClipLaunch-Row** layout lets you select or launch child slots. **Alt + clip pad** launches the scene across the children and creates empty clips in missing slots.
 
-Use the `feat/multiclip-drums` branch to continue editing projects set up with separate child MIDI tracks.
+Choose a drum on the top row. A step press in an empty slot creates a four-beat clip. Hold **Alt** and turn **Select** to change the selected clip’s loop length by one grid step per increment, up to 64 beats. Set hats to 12 steps and kick to 16, then launch their clips together. Both retain their own loop lengths. **Pattern Up/Down** browses the selected lane’s step pages. **Alt + Select** is reserved for loop length in group mode. **Shift + Alt + Select** still rotates Euclidean hits.
+
+Choose **Selected track** under **Clip source** and reload the extension to use a single Drum Machine clip. The dedicated `6.2` branch is also available for that setup.
 
 ## Groove Shapes and accent
 
@@ -90,9 +94,9 @@ Hold **STEP** to open the groove page. It has just two controls:
 - **Groove:** turn Select to choose the preset.
 - **Amount:** press Select to switch to Amount, then turn it from 0–100%.
 
-Press Select to switch back. Changes apply across the selected drum clip. A short STEP tap still toggles Accent, and Shift + Select retains its Euclidean function.
+Press Select to switch back. Changes apply across the child clips in the captured scene, or across the selected drum clip in single-track mode. A short STEP tap still toggles Accent, and Shift + Select retains its Euclidean function.
 
-The default preset is **Logic 16C (58%)**. The first nonzero Amount captures the clip's original timing and velocity. Later changes use those originals, and **Amount 0% restores both**. Reopening the page or choosing another drum pad keeps the session. Selecting another clip or changing the grid starts a new baseline.
+The default preset is **Logic 16C (58%)**. The first nonzero Amount captures the clip's original timing and velocity. Later changes use those originals, and **Amount 0% restores both**. Reopening the page or choosing another drum pad keeps the session. Selecting another scene, changing the grid, or resizing a child loop starts a new baseline. A loop resize keeps the timing already written to the clips.
 
 Groove can edit during playback. Recording clips are protected, and each write is checked against the clip's readback. The Fire shows the groove name and percentage, with `>` marking the active control. Errors appear as Bitwig notifications.
 
@@ -154,23 +158,23 @@ Encoder mode assignments in this fork:
 | User 2 | Velocity, Chance, Repeats, Pitch |
 | User 2 alternates | Velocity Spread, Pressure, Length, Occurrence, then repeat curve controls |
 
-Press **KNOB MODE** to cycle the four lights. Press **Shift + KNOB MODE** or a Pattern button to cycle a light's alternates.
+Press **KNOB MODE** to cycle the four lights. Press **Shift + KNOB MODE** to cycle a light's alternates. In multidrum mode, Pattern Up/Down is for step pages.
 
 ### Per-step FX sends
 
 With **Channel** lit, select the drum, hold a step pad and turn **knob 3 (FX 1)** or **knob 4 (FX 2)**. Turning without step pads held adjusts the drum pad's live send. Hold the step and **DELETE** while turning to clear its send lock.
 
-For a reverb throw, put reverb on FX 1, keep the snare pad's base send down, then raise its FX 1 lock on a single hit. The Fire reads back the note's modulation amount from Bitwig. The send-lock target is the selected drum pad's send. If the beta returns no change, the OLED shows **No send readback** while the step remains held.
+For a reverb throw, put reverb on FX 1, keep the snare pad's base send down, then raise its FX 1 lock on a single hit. The Fire reads back the note's modulation amount from Bitwig. In multidrum mode, send locks target the assigned pad of a Drum Machine on the child track. Shared rack sends remain live controls, and a child note can’t address them directly. If the beta returns no change, the OLED shows **No send readback** while the step remains held.
 
 ### Per-step parameter locks
 
-Add two remote pages on the drum pad’s first device. Name them `firelock1` and `firelock2` and map up to eight parameters on each. The Fire selects them by page name in any order.
+In multidrum mode, add two remote pages on the child track’s first instrument. In single-track mode, add them on the drum pad’s first device. Name them `firelock1` and `firelock2` and map up to eight parameters on each. The Fire selects them by page name in any order.
 
-**Mixer** uses `firelock1`. **User 1** uses `firelock2`. With no steps held, press **Bank Left** for slots 1–4 or **Bank Right** for slots 5–8. The OLED shows the active four slots. Hold a step while turning a knob to edit that note’s modulation. Hold **DELETE** with the step and turn the knob to clear the lock. **User 2**, knob 4 adjusts per-note Pitch in semitones.
+Bitwig’s Event Modulation targets belong to the same track as the clip. Put the controlled instrument or effect on the child when you want its per-note locks. **Mixer** uses `firelock1`. **User 1** uses `firelock2`. With no steps held, press **Bank Left** for slots 1–4 or **Bank Right** for slots 5–8. The OLED shows the active four slots. Hold a step while turning a knob to edit that note’s modulation. Hold **DELETE** with the step and turn the knob to clear the lock. **User 2**, knob 4 adjusts per-note Pitch in semitones.
 
 ### Track Remotes
 
-Select the Drum Machine track in Bitwig, open its Track Remotes, and use the mapping buttons in slots 1–4 to select device parameters. A Filter+ after Drum Machine provides a cutoff for the whole rack. To reach one drum instead, map the cutoff of the filter on that drum's chain.
+Open the Track Remotes of the Drum Machine track in single-track mode, or of the selected child in multidrum mode. Use the mapping buttons in slots 1–4 to select device parameters. A Filter+ after Drum Machine provides a cutoff for the whole rack. To reach one drum instead, map the cutoff of the filter on that drum's chain.
 
 On the Fire, go to **Mixer**, then press **Shift + KNOB MODE** once to enter **Track Remotes**. The four encoders control the first four slots on the track's selected remote page. **User 1 → Shift + KNOB MODE** accesses the first four slots of the track's second remote page. Add a second page in Bitwig if you only have one. Their edits change the mapped device's base settings. For a cutoff change on individual hits, use one of the pad device’s named modulation pages and the held-step gesture.
 
@@ -204,9 +208,9 @@ python3 scripts/install-extension.py "/path/to/Bitwig Studio/Extensions/FireNudg
 
 It validates the archive and replaces it atomically. **Save the project and fully quit/reopen Bitwig after installing.** Restarting only the controller can retain cached code. Avoid overwriting a loaded archive with a direct copy; this previously caused class-loading errors. `mvn install` no longer deploys into Bitwig's Extensions folder.
 
-In the Fire controller settings, **About → Loaded build** shows the running version. Clicking it prints the version to Bitwig's controller console; the console also prints it at initialization. The current expected build is `0.88-bitwig-6.2-6`.
+In the Fire controller settings, **About → Loaded build** shows the running version. Clicking it prints the version to Bitwig's controller console; the console also prints it at initialization. The current expected build is `0.88-bitwig-6.2-multidrum-1`.
 
-`FireNudger.log` in the Bitwig Extensions folder records startup, native audition and Groove diagnostics. Automated checks cover Groove Shapes fixtures and session safety, Euclidean ownership, delayed observations, collisions, loop/page seams, channel isolation and copy snapshots. On the Fire, verify held-step nudges and Alt + Bank page rotation during playback, especially the first step at the loop boundary, and return Groove Amount to 0% on a clip with several drum pitches. **Diagnostics → Test C1 → Trigger rack** plays a short C1 directly on the resolved rack track, independently of the Fire pad gestures. **Diagnostics → Test native repeat C1 → Native repeat** holds C1 in the native arpeggiator for one second, independently of hardware mapping; the diagnostic timer only releases that held note.
+`FireNudger.log` in the Bitwig Extensions folder records startup, native audition and Groove diagnostics. Automated checks cover Groove Shapes fixtures and session safety, Euclidean ownership, delayed observations, collisions, loop/page seams, channel isolation and copy snapshots. On the Fire, verify held-step nudges and Alt + Bank page rotation during playback, especially the first step at the loop boundary, and return Groove Amount to 0% after applying it to 12-step and 16-step children in the same scene. **Diagnostics → Test C1 → Trigger rack** plays a short C1 directly on the resolved rack track, independently of the Fire pad gestures. **Diagnostics → Test native repeat C1 → Native repeat** holds C1 in the native arpeggiator for one second, independently of hardware mapping; the diagnostic timer only releases that held note.
 
 ## Credits and scope
 

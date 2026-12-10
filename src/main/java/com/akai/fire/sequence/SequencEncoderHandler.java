@@ -302,7 +302,7 @@ public class SequencEncoderHandler extends Layer {
 	private void showSendLock(int slot, Parameter send, List<NoteStep> notes) {
 		String label = "FX " + (slot + 1) + " Lock";
 		if (send == null) {
-			oled.paramInfo(label, "Add an FX return");
+			oled.paramInfo(label, parent.multiclip() == null ? "Add an FX return" : "Needs child pad FX");
 		} else if (notes.isEmpty()) {
 			oled.paramInfo(label, "Hold a note");
 		} else {

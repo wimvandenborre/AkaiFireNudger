@@ -16,6 +16,7 @@ public final class MulticlipTargetChecks {
         NavigableSet<Integer> navigableScenes;
         int navigationDelay;
         int mainBankCount;
+        int cursorKey = -1;
         java.util.function.Consumer<Object> onSet;
         void afterTicks(int delay, Runnable action) {
             tasks.add(() -> { if (delay == 0) action.run(); else afterTicks(delay - 1, action); });
@@ -32,6 +33,7 @@ public final class MulticlipTargetChecks {
         @SuppressWarnings("unchecked")
         public Object invoke(Object proxy, Method method, Object[] args) {
             String op = method.getName();
+            if (op.equals("scrollToKey")) { cursorKey = (int) args[0]; return null; }
             if (op.equals("scheduleTask")) { tasks.add((Runnable) args[0]); return null; }
             if (op.equals("addValueObserver") && args[0] instanceof com.bitwig.extension.callback.BooleanValueChangedCallback observer) { observers.add(observer); return null; }
             if(op.equals("addValueObserver")&&name.endsWith(".playingNotes")) {
@@ -97,7 +99,7 @@ public final class MulticlipTargetChecks {
         int[] ready = {0}, cleared = {0}, edited = {0};
         MulticlipTarget target = new MulticlipTarget(host.proxy(ControllerHost.class),
                 group.proxy(CursorTrack.class), editor.proxy(CursorTrack.class),
-                clip.proxy(PinnableCursorClip.class), fine.proxy(PinnableCursorClip.class),
+                clip.proxy(PinnableCursorClip.class), fine.proxy(PinnableCursorClip.class), true,
                 () -> cleared[0]++, () -> ready[0]++, () -> {}, note -> {}, text -> {}, text -> {});
         target.configureManualSelection(false); // legacy follow-editor mode
         target.selectNote(36);
@@ -114,6 +116,8 @@ public final class MulticlipTargetChecks {
         setClip(fine, 11, 0, true);
         drain();
         check(target.ready() && ready[0] == 1, "first lane settled");
+        check(clip.cursorKey == 36 && fine.cursorKey == 0,
+                "visible child clip selects the drum pitch and native timing keeps absolute MIDI rows");
         boolean[] lit=new boolean[16];target.observeActivity((lane,playing)->lit[lane]=playing);
         Api first=group.node("createMainTrackBank").node("getItemAt0"), second=group.node("createMainTrackBank").node("getItemAt1");
         first.node("playingNotes").publishNotes(DrumPadActivityChecks.note(60));

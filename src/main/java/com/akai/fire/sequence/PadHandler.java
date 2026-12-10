@@ -20,6 +20,7 @@ import com.bitwig.extensions.framework.values.BooleanValueObject;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 public class PadHandler {
@@ -28,6 +29,9 @@ public class PadHandler {
     private final PinnableCursorClip cursorClip;
     private final DrumPadNoteInput padInput;
     private final DrumPadBank padBank;
+    private final Map<StepParameterLocks.Bank, CursorRemoteControlsPage> childLockPages;
+    private final DrumPadBank childPadBank;
+    private final Send[] childSends;
 
     private final NoteRepeatHandler noteRepeatHandler;
 
@@ -50,16 +54,36 @@ public class PadHandler {
                       final Layer muteLayer, final Layer soloLayer) {
         this.parent = parent;
         cursorClip = parent.getCursorClip();
-        Track rack = driver.getViewControl().getCursorTrack();
+        MulticlipTarget multidrum = parent.multiclip();
+        Track rack = multidrum == null ? driver.getViewControl().getCursorTrack()
+                : driver.getViewControl().getCursorTrack().createMasterTrack(0);
+        if (multidrum == null) {
+            childLockPages = Map.of();
+            childPadBank = null;
+            childSends = null;
+        } else {
+            var instrument = parent.getEditTrack().createCursorDevice("FIRE_CHILD_INSTRUMENT",
+                    "Fire child instrument", 2, CursorDeviceFollowMode.FIRST_INSTRUMENT);
+            childLockPages = StepParameterLocks.createPages(instrument);
+            childPadBank = instrument.createDrumPadBank(1);
+            childPadBank.scrollPosition().markInterested();
+            DrumPad childPad = childPadBank.getItemAt(0);
+            childSends = new Send[]{childPad.sendBank().getItemAt(0), childPad.sendBank().getItemAt(1)};
+            for (Send send : childSends) send.exists().markInterested();
+        }
         rack.exists().markInterested();
         rack.name().markInterested();
         // Resolve the rack once: native repeat and Select audition share this endpoint.
         NoteRepeatInput repeatInput = new NoteRepeatInput(driver.getNoteInput(),
                 () -> rack, driver.getDiagnosticLog()::log);
-        padInput = new DrumPadNoteInput(driver.getNoteInput(), rack, false, repeatInput, driver.getDiagnosticLog()::log);
+        padInput = new DrumPadNoteInput(driver.getNoteInput(), rack, multidrum != null, repeatInput, driver.getDiagnosticLog()::log);
+        if (multidrum != null) {
+            multidrum.onAuditionInvalidated(padInput::suspend);
+            multidrum.observeInputNotes(repeatInput::observeNotes);
+        }
         rack.exists().addValueObserver(exists -> {
             if (!exists) padInput.suspend();
-            else if (parent.isActive()) padInput.rackReady();
+            else if (parent.isActive() && (multidrum == null || multidrum.auditionReady())) padInput.rackReady();
         });
         driver.getHost().getPreferences().getSignalSetting("Test C1", "Diagnostics", "Trigger rack")
                 .addSignalObserver(() -> {
@@ -125,7 +149,7 @@ public class PadHandler {
         initButtons(mainLayer, driver);
         padDisplayInfo = new DisplayInfo() //
                 .addLine("Selected Pad", 1, 0, TextJustification.CENTER) //
-                .addLine(() -> selectedPad != null ? selectedPad.getName() : "", 2, 3, TextJustification.CENTER) //
+                .addLine(this::getPadInfo, 2, 3, TextJustification.CENTER) //
                 .create();
     }
 
@@ -174,7 +198,26 @@ public class PadHandler {
 
 
     private void selectPad(PadContainer pad) {
-        pad.pad.selectInEditor();
+        MulticlipTarget multidrum = parent.multiclip();
+        if (multidrum == null) {
+            pad.pad.selectInEditor();
+        } else {
+            parent.focusNote(MulticlipTarget.FIRST_NOTE + pad.index);
+            multidrum.whenReady(this::executePendingPadAction);
+        }
+    }
+
+    void syncMulticlipLane(int index) {
+        if (index < 0 || index >= pads.size()) return;
+        PadContainer pad = pads.get(index);
+        selectedPad = pad;
+        selectedPadIndex = index;
+        currentPadColor = pad.displayColor();
+        displayTarget.setFocusIndex(index);
+        displayTarget.setName(getPadInfo());
+        parent.setActiveRemoteControlsPage(pad.remotes());
+        parent.getOled().showInfo(padDisplayInfo);
+        pad.updateDisplay(displayTarget.getTypeIndex());
     }
 
     private Color getPadColor(DrumPad pad) {
@@ -231,7 +274,7 @@ public class PadHandler {
             final List<NoteStep> notes = parent.getOnNotes();
             parent.registerPendingAction(new NoteAction(selectedPadIndex, pad.index, Type.COPY_PAD,
                     notes.stream().map(parent::captureNote).toList()));
-            cursorClip.scrollToKey(drumScrollOffset + pad.index);
+            if (parent.multiclip() == null) cursorClip.scrollToKey(drumScrollOffset + pad.index);
             selectPad(pad);
         }
     }
@@ -257,13 +300,15 @@ public class PadHandler {
     private void executePendingPadAction() {
         final NoteAction pendingAction = parent.getPendingAction();
         if (pendingAction != null && pendingAction.getDestPadIndex() == selectedPadIndex) {
+            parent.clearPendingAction();
             if (pendingAction.getType() == Type.CLEAR) {
                 executeClear(pendingAction.getSrcPadIndex());
             } else if (pendingAction.getType() == Type.COPY_PAD) {
                 boolean copyParams = !parent.isShiftHeld();
                 if (cursorClip.exists().get()) executeCopy(pendingAction.getCopyNotes(), copyParams);
+                else if (parent.multiclip() != null)
+                    parent.multiclip().createClip(() -> executeCopy(pendingAction.getCopyNotes(), copyParams));
             }
-            parent.clearPendingAction();
         }
     }
 
@@ -273,11 +318,25 @@ public class PadHandler {
         parent.focusNote(drumScrollOffset + padIndex);
     }
 
+    void focusChildSends(int note) {
+        if (childPadBank != null) childPadBank.scrollPosition().set(note);
+    }
+
     Parameter sendTarget(int slot) {
+        if (childPadBank != null) {
+            // Resolve the owning child's pad, never a mixer send on the parent rack.
+            if (!parent.clipReady() || childPadBank.scrollPosition().get() != parent.multiclip().midiNote()) return null;
+            Send send = childSends[slot];
+            return send.exists().get() ? send : null;
+        }
         return selectedPad == null ? null : selectedPad.sendTarget(slot);
     }
 
     CursorRemoteControlsPage lockControls(StepParameterLocks.Bank bank) {
+        if (parent.multiclip() != null) {
+            CursorRemoteControlsPage page = childLockPages.get(bank);
+            return parent.clipReady() && StepParameterLocks.selectNamedPage(page, bank) ? page : null;
+        }
         return selectedPad == null ? null : selectedPad.lockControls(bank);
     }
 
@@ -296,10 +355,15 @@ public class PadHandler {
     }
 
     int getSelectedNote() {
-        return selectedPad == null ? -1 : drumScrollOffset + selectedPad.index;
+        if (selectedPad == null) return -1;
+        return (parent.multiclip() == null ? drumScrollOffset : MulticlipTarget.FIRST_NOTE) + selectedPad.index;
     }
 
     public String getPadInfo() {
+        if (parent.multiclip() != null) {
+            Track child = parent.multiclip().childTrack(selectedPadIndex);
+            if (child != null) return child.name().get();
+        }
         if (selectedPad != null) {
             return selectedPad.getName();
         }
@@ -311,7 +375,7 @@ public class PadHandler {
     }
 
     public RgbLigthState getCurrentPadColor() {
-        return currentPadColor;
+        return parent.multiclip() != null && selectedPad != null ? selectedPad.displayColor() : currentPadColor;
     }
 
     private void setupPlaying(final ViewCursorControl control) {
@@ -320,7 +384,7 @@ public class PadHandler {
         drumPadBank.scrollPosition().addValueObserver(offset -> {
             drumScrollOffset = offset;
             refreshActivity();
-            focusOnSelectedPad();
+            if (parent.multiclip() == null) focusOnSelectedPad();
             applyScale();
         });
         for (int i = 0; i < 16; i++) {
@@ -328,6 +392,10 @@ public class PadHandler {
             playing[i].set(false);
         }
         cursorTrack.playingNotes().addValueObserver(this::handleNotes);
+        if (parent.multiclip() != null) parent.multiclip().observeActivity((lane, active) -> {
+            activity.child(lane, active);
+            refreshActivity();
+        });
     }
 
     private void handleNotes(final PlayingNote[] notes) {

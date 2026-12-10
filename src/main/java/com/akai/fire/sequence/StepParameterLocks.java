@@ -2,7 +2,9 @@ package com.akai.fire.sequence;
 
 import com.bitwig.extension.controller.api.CursorRemoteControlsPage;
 import com.bitwig.extension.controller.api.NoteStep;
+import com.bitwig.extension.controller.api.Device;
 import com.bitwig.extension.controller.api.Parameter;
+import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.Map;
 
@@ -21,6 +23,25 @@ final class StepParameterLocks {
         }
     }
     private static final double INCREMENT = .01;
+
+    static Map<Bank, CursorRemoteControlsPage> createPages(Device device) {
+        var pages = new EnumMap<Bank, CursorRemoteControlsPage>(Bank.class);
+        for (Bank bank : Bank.values()) {
+            String id = bank == Bank.MIXER ? "Fire P-Locks" : "Fire P-Locks 2";
+            CursorRemoteControlsPage page = device.createCursorRemoteControlsPage(id, SLOTS_PER_PAGE, "");
+            pages.put(bank, page);
+            page.pageCount().markInterested();
+            page.selectedPageIndex().markInterested();
+            page.getName().markInterested();
+            page.pageNames().addValueObserver(names -> selectNamedPage(page, bank));
+            for (int slot = 0; slot < SLOTS_PER_PAGE; slot++) {
+                Parameter parameter = page.getParameter(slot);
+                parameter.exists().markInterested();
+                parameter.name().markInterested();
+            }
+        }
+        return pages;
+    }
 
     static boolean selectNamedPage(CursorRemoteControlsPage page, Bank bank) {
         String[] names = page.pageNames().get();

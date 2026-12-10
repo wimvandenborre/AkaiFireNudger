@@ -13,6 +13,8 @@ final class GrooveControl {
     private final GrooveBatch batch;
     private final DrumClipWindow window;
     private final NativeGroovePort port;
+    private final MulticlipTarget multidrum;
+    private final NativeGrooveChild[] children;
     private final Consumer<String> log;
     private static final GrooveShapes.Shape[] PRESETS = {
             GrooveShapes.Shape.LOGIC_16A, GrooveShapes.Shape.LOGIC_16B, GrooveShapes.Shape.LOGIC_16C,
@@ -28,14 +30,17 @@ final class GrooveControl {
     private long request;
     private String lastAlert="";
 
-    GrooveControl(ControllerHost host, DrumClipWindow window, DrumSequenceMode parent, Consumer<String> log) {
+    GrooveControl(ControllerHost host, DrumClipWindow window, DrumSequenceMode parent, MulticlipTarget multidrum, Consumer<String> log) {
         this.host = host;
         this.parent = parent;
         this.window = window;
         this.log = log;
         oled = parent.getOled();
         batch = new GrooveBatch(host::scheduleTask, this::context, this::status);
-        port = new NativeGroovePort(host, window);
+        this.multidrum = multidrum;
+        port = multidrum == null ? new NativeGroovePort(host, window) : null;
+        children = multidrum == null ? new NativeGrooveChild[0] : new NativeGrooveChild[MulticlipTarget.LANES];
+        for (int lane = 0; lane < children.length; lane++) children[lane] = new NativeGrooveChild(host, lane, log);
     }
     private void status(String text) {
         message=text;log.accept("GROOVE_CLIP "+text);
@@ -72,14 +77,32 @@ final class GrooveControl {
     }
     void notesEdited() {
         if(!locked||!batch.captured()||batch.failed())return;
-        batch.notesEdited();long ticket=++noteRevision;
+        batch.notesEdited(editedChild());long ticket=++noteRevision;
         host.scheduleTask(()->{
             if(locked&&ticket==noteRevision&&batch.captured())batch.reconcile();
         },150);
     }
-    private String context() {
-        return parent.clipReady() ? Long.toString(window.revision()) : "";
+    private int editedChild() {
+        if (multidrum == null) return 0;
+        var targets = multidrum.grooveChildren();
+        for (int index = 0; index < targets.size(); index++) {
+            if (targets.get(index).lane() + MulticlipTarget.FIRST_NOTE == multidrum.midiNote()) return index;
+        }
+        return -1;
     }
+
+    private String context() {
+        if (multidrum == null) return parent.clipReady() ? Long.toString(window.revision()) : "";
+        String scene = multidrum.grooveContext();
+        if (scene.isEmpty()) return "";
+        return scene + ":" + parent.getGridResolution() + ":" + multidrum.grooveChildren().stream()
+                .map(child -> child.lane() + "/" + child.position()).toList();
+    }
+
+    void loopLengthChanged() {
+        if (batch.captured()) reset("Loop length changed - Amount reset to 0%");
+    }
+
     void visible(boolean visible) {
         if(visible&&!shown&&batch.failed())reset("New baseline - turn Amount to apply");
         shown=visible;show();
@@ -112,12 +135,25 @@ final class GrooveControl {
         if(batch.captured()){batch.update(settings());return;}
         if(amount==0)return;
         String key=context();
-        if (key.isEmpty() || !window.ready()) {
+        if (key.isEmpty() || (multidrum == null && !window.ready())) {
             message = "Select a ready, aligned drum clip";
             show();
             return;
         }
-        batch.start(List.of(port), key, settings());
+        List<GrooveSession.Port> ports;
+        if (multidrum == null) {
+            ports = List.of(port);
+        } else {
+            double grid = parent.getGridResolution();
+            ports = multidrum.grooveChildren().stream().map(child -> children[child.lane()].forTarget(child, grid)).toList();
+            if (ports.isEmpty()) {
+                message = "No child clips in this scene";
+                show();
+                return;
+            }
+        }
+        batch.start(ports, key, settings());
+        batch.prioritize(editedChild());
     }
     private void show() {
         if(shown)oled.paramInfo((amountField?"  ":"> ")+shape.label,

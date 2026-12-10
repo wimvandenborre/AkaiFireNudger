@@ -36,7 +36,7 @@ public class StepViewPosition {
     
     public void setStepsPerPage(final int stepsPerPage) {
         this.stepsPerPage = stepsPerPage;
-        steps = (int) (this.loopLength / gridResolution);
+        steps = (int) Math.floor(this.loopLength / gridResolution + 1e-8);
         stepsValue.set(steps);
         pages = Math.max(0, steps - 1) / stepsPerPage + 1;
         updateStates();
@@ -44,7 +44,7 @@ public class StepViewPosition {
     
     public void handleLoopLengthChanged(final double newLength) {
         this.loopLength = newLength;
-        steps = (int) (this.loopLength / gridResolution);
+        steps = (int) Math.floor(this.loopLength / gridResolution + 1e-8);
         stepsValue.set(steps);
         pages = Math.max(0, steps - 1) / stepsPerPage + 1;
         updateStates();
@@ -114,7 +114,7 @@ public class StepViewPosition {
         gridResolution = resolution;
         this.clip.setStepSize(gridResolution);
         pagePosition = (int) (pagePosition * quote);
-        steps = (int) (this.loopLength / gridResolution);
+        steps = (int) Math.floor(this.loopLength / gridResolution + 1e-8);
         stepsValue.set(steps);
         pages = Math.max(0, steps - 1) / stepsPerPage + 1;
         clip.scrollToStep(getStepOffset());
